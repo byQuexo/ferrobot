@@ -1774,3 +1774,26 @@ A review of the release before it shipped changed these decisions:
   protection keychain with a user-presence access control, which needs a signed app with a team
   ID and a keychain entitlement. A stable signature (Developer ID) would also end the prompt after
   updates altogether.
+
+## Agents' computers kept off this computer (2026-11-29)
+
+- On Docker Desktop `host.docker.internal` leads to this computer's `localhost`, and the private
+  networks were reachable too: a known limit since 0.1.11. Tim wanted it closed by default but
+  as a setting, since an agent using a server on the Mac can be useful, and agents told which.
+- `host_access` (false by default) in the general settings. The rules live in the computer's
+  network namespace, set by a helper container that shares only that namespace, as root with
+  `NET_ADMIN` and every other capability dropped; the computer itself runs as `node` without
+  capabilities, so it cannot undo them. The helper runs the daemon's current image, not the
+  computer's: one restored from an older snapshot has no `iptables`.
+- Allowed: loopback, the daemon's agent port on its host, the DNS servers in `resolv.conf`.
+  Rejected: the rest of that host (IPv4 and IPv6), the private IPv4 ranges, IPv6 ULA and
+  link-local; so agents' computers also no longer reach each other. A public address of this
+  computer is not covered.
+- `iptables-restore --noflush` replaces the chain in one step: flushing and re-adding would leave
+  a gap on every re-apply. One change at a time per computer.
+- When: on every runner hello, before the welcome, which every container start, recreate and
+  daemon restart leads to (a restart loses the rules, a warm sleep keeps them); and at once for
+  running and paused computers when the setting changes, with the agents told again. Failing to
+  set them refuses the runner through the old-runner path (held 30 s, one notice); failing to
+  lift them only logs. Operator-configured installs and the default skills run at provisioning,
+  before the first hello.

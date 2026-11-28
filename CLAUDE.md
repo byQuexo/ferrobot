@@ -183,6 +183,10 @@ Principles:
   `/v1/agents/{id}/goal`.
   `api/commands.rs` — the operator's slash commands (`commands` setting) and the
   `add_command` card; the app expands them (`apps/desktop/src/lib/commands.ts`).
+- `crates/daemon/src/isolation.rs` — keeps agents' computers off this computer and its local network
+  unless `host_access` (Settings → Agents) allows it: the backend's `isolate` (Docker: a helper
+  container with `NET_ADMIN` sharing only the computer's network runs `crates/sandbox/src/isolate.sh`,
+  atomic `iptables-restore`) on every runner hello and on a change; the agent's note says which.
 - `crates/daemon/src/stop.rs` — the operator's Stop (`interrupt?chain=true`): the agent's turn,
   the turns of agents working on messages from that chain, and agent messages queued among them.
 - `crates/daemon/src/desktop.rs`, `api/desktop.rs` — the agent's desktop: its
@@ -356,6 +360,10 @@ daemon, `docker ps -a` must be empty of ferrobot containers.
   CLI account (`desktop::check_provider` on provider changes, `check_account_agents` in `put_cli`).
   The screen route stays inside the `/v1` auth layer, and nothing in a sandbox listens on a port
   for it.
+- **Computers are kept off this computer by default.** Unless the operator turns on `host_access`,
+  no runner gets its welcome before its computer's rules are set (`runner_ws::admit`; refused if
+  they cannot be), so no turn reaches this computer's services, the private networks or other
+  agents' computers; the computer never gets `NET_ADMIN` itself. Unreadable settings count as off.
 - **Per-agent tokens** on `/runner/ws`, `/mcp`, `/model`, `/host/claude-code/turn`. An agent can only act
   as itself (MCP tools read the caller from the token). Only hashes are stored.
 - **`create_agent` needs operator approval unless Auto mode is on**: an

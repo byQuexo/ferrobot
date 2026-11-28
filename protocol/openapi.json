@@ -6561,6 +6561,16 @@
                 }
               }
             }
+          },
+          "502": {
+            "description": "Saved, but a computer's network rules could not be changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -9685,6 +9695,11 @@
             ],
             "description": "How agents name the agents they create, in the operator's words (e.g. \"Greek gods\");\n`null`: short role names. 1-300 characters.",
             "default": null
+          },
+          "host_access": {
+            "type": "boolean",
+            "description": "Agents' computers may reach services on this computer and its local network. Off by\ndefault: they reach the internet and ferrobot only. Docker only; agents are told which.",
+            "default": false
           }
         }
       },

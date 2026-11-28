@@ -19,6 +19,7 @@ pub mod error;
 pub mod files;
 pub mod goal;
 pub mod hub;
+pub mod isolation;
 pub mod lifecycle;
 pub mod limits;
 pub mod logins;

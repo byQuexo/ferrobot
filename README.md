@@ -76,7 +76,9 @@ which adds the real key.
 ### A computer per agent
 
 - **Sandboxes.** A Docker container per agent with a persistent home, warm and
-  cold sleep, snapshots, and encrypted archives for idle agents.
+  cold sleep, snapshots, and encrypted archives for idle agents. Kept off your
+  computer and local network by default; allow it in Settings → Agents when an
+  agent should use a server you run, and agents know which it is.
 - **A desktop.** Set it up once and every computer gets a screen with a dock,
   Chromium, a terminal and a file manager. Watch it live in the Computer tab,
   take it over yourself, or give an agent the Desktop tools to use it.

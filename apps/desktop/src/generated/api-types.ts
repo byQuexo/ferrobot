@@ -2652,6 +2652,12 @@ export interface components {
              * @default null
              */
             agent_names: string | null;
+            /**
+             * @description Agents' computers may reach services on this computer and its local network. Off by
+             *     default: they reach the internet and ferrobot only. Docker only; agents are told which.
+             * @default false
+             */
+            host_access: boolean;
         };
         GroupMessage: {
             /**
@@ -9077,6 +9083,15 @@ export interface operations {
             };
             /** @description Missing or wrong API token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Saved, but a computer's network rules could not be changed */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

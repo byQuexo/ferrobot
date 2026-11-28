@@ -243,6 +243,28 @@ pub trait SandboxBackend: Send + Sync + std::fmt::Debug {
         Ok(false)
     }
 
+    /// Whether [`isolate`](Self::isolate) works here.
+    fn isolates(&self) -> bool {
+        false
+    }
+
+    /// Blocks the running sandbox from the host and the local network, except the daemon at
+    /// `daemon` (host, port) and DNS, or lifts that (`on: false`). A restart loses it. `image`
+    /// runs the rules (`None`: the default image).
+    async fn isolate(
+        &self,
+        sandbox: &SandboxHandle,
+        on: bool,
+        daemon: (&str, u16),
+        image: Option<&str>,
+    ) -> Result<(), SandboxError> {
+        let _ = (sandbox, on, daemon, image);
+        Err(SandboxError::NotImplemented {
+            backend: self.kind(),
+            operation: "network isolation",
+        })
+    }
+
     /// Whether the backend can run sandboxes right now (e.g. the Docker engine answers).
     async fn ready(&self) -> Result<(), SandboxError> {
         Ok(())

@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Keep agents off this computer** (Settings → Agents, on by default): agents' computers reach the internet and ferrobot but not services on this computer, your local network or each other. Turn it off to let agents use a server you run here; every agent is told which it is, so it can tell you. Docker only. The runner image now has `iptables`, which only a short-lived helper outside the agent's control runs.
+
 ### Changed
 
 - On macOS, an update of the app asks for keychain access once instead of once for every stored key and token: all of them now share one keychain item. Each one moves there the first time it is used, which asks one last time for each.

@@ -449,6 +449,9 @@ pub(crate) async fn runner_instructions(state: &AppState, agent: &Agent) -> Stri
     if agent.tools.contains(&ToolGroup::Memory) {
         parts.push(knowledge_base(state).await);
     }
+    if let Some(network) = crate::isolation::note(state).await {
+        parts.push(network.to_owned());
+    }
     parts.join("\n\n")
 }
 
@@ -511,6 +514,16 @@ pub(crate) fn global_memory_changed(state: &AppState) {
     state.publish(UiEvent::GlobalMemoryChanged);
     let state = state.clone();
     tokio::spawn(async move { reconfigure_with(&state, ToolGroup::Memory).await });
+}
+
+/// Gives every agent its instructions again, e.g. after a daemon-wide setting changed.
+pub(crate) async fn reconfigure_all(state: &AppState) {
+    let Ok(agents) = state.store.list_agents().await else {
+        return;
+    };
+    for agent in agents {
+        configure(state, agent).await;
+    }
 }
 
 async fn reconfigure_with(state: &AppState, group: ToolGroup) {

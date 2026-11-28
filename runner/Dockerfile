@@ -17,11 +17,12 @@ COPY runner/package.json runner/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
 FROM node:24-bookworm-slim
-# A few everyday tools so the agent's computer is actually usable, and
-# Chromium for `ferrobot-pdf` (HTML to PDF).
+# A few everyday tools so the agent's computer is actually usable, Chromium for
+# `ferrobot-pdf` (HTML to PDF), and iptables, which only the daemon's network helper
+# runs (as root with NET_ADMIN; the computer itself has neither).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates git curl ripgrep \
-       chromium fonts-dejavu-core fonts-noto-color-emoji \
+       chromium fonts-dejavu-core fonts-noto-color-emoji iptables \
     && rm -rf /var/lib/apt/lists/*
 COPY runner/bin/ferrobot-pdf /usr/local/bin/ferrobot-pdf
 # Harnesses for the `codex` and `acp` drivers; they reach the model only through

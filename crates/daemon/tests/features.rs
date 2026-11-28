@@ -51,6 +51,9 @@ struct StatefulBackend {
     execs: Mutex<Vec<(String, String)>>,
     /// `exec` stdout for a command line containing the first part.
     replies: Mutex<Vec<(String, String)>>,
+    /// Network isolation: whether it is supported here, and whether setting it fails.
+    isolating: std::sync::atomic::AtomicBool,
+    isolation_fails: std::sync::atomic::AtomicBool,
 }
 
 impl StatefulBackend {
@@ -202,6 +205,26 @@ impl SandboxBackend for StatefulBackend {
         self.states.lock().unwrap().remove(&h.id);
         self.images.lock().unwrap().remove(&h.id);
         self.log(format!("destroy {} purge={purge}", h.id));
+        Ok(())
+    }
+    fn isolates(&self) -> bool {
+        self.isolating.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    async fn isolate(
+        &self,
+        h: &SandboxHandle,
+        on: bool,
+        daemon: (&str, u16),
+        _image: Option<&str>,
+    ) -> Result<(), SandboxError> {
+        let mode = if on { "on" } else { "off" };
+        self.log(format!("isolate {} {mode} {}:{}", h.id, daemon.0, daemon.1));
+        if self
+            .isolation_fails
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(SandboxError::Other("no iptables".into()));
+        }
         Ok(())
     }
     async fn state(&self, h: &SandboxHandle) -> Result<SandboxState, SandboxError> {
@@ -1949,7 +1972,10 @@ async fn auto_mode_creates_agents_without_a_card() {
     let (status, body) = http(&d.ui, "GET", "/v1/settings", None).await;
     assert_eq!(
         (status, body),
-        (200, json!({"auto_mode": false, "agent_names": null}))
+        (
+            200,
+            json!({"auto_mode": false, "agent_names": null, "host_access": false})
+        )
     );
     let (status, body) = http(
         &d.ui,
@@ -1960,7 +1986,10 @@ async fn auto_mode_creates_agents_without_a_card() {
     .await;
     assert_eq!(
         (status, body),
-        (200, json!({"auto_mode": true, "agent_names": null}))
+        (
+            200,
+            json!({"auto_mode": true, "agent_names": null, "host_access": false})
+        )
     );
     let (_, body) = http(&d.ui, "GET", "/v1/settings", None).await;
     assert_eq!(body["auto_mode"], true);
@@ -10545,4 +10574,74 @@ async fn a_note_to_the_lead_goes_with_its_card_and_its_task() {
         .find(|m| m["id"] == note)
         .unwrap();
     assert_eq!(note["status"], "delivered", "dropped: {note}");
+}
+
+#[tokio::test]
+async fn computers_are_kept_off_this_computer_unless_allowed() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let backend = Arc::new(StatefulBackend::default());
+    backend.isolating.store(true, Relaxed);
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let (_, settings) = http(&d.ui, "GET", "/v1/settings", None).await;
+    assert_eq!(settings["host_access"], false, "isolated by default");
+    let id = create_id(&d, json!({"name": "ada"})).await;
+    let version = ferrobot_core::PROTOCOL_VERSION;
+    let mut ws = open_runner(&d.agents, &backend.token("ada"), version, false).await;
+    let DaemonFrame::Welcome { instructions, .. } = next_frame(&mut ws).await else {
+        panic!("expected a welcome");
+    };
+    assert!(
+        instructions.contains("blocked from your operator's computer"),
+        "{instructions}"
+    );
+    let isolated = |mode: &str| {
+        let calls = backend.calls();
+        calls
+            .iter()
+            .any(|c| c.starts_with("isolate ada ") && c.contains(mode))
+            || {
+                eprintln!("{calls:?}");
+                false
+            }
+    };
+    assert!(isolated(" on "), "before the welcome");
+
+    let allow = |host_access: bool| json!({"auto_mode": false, "host_access": host_access});
+    assert_eq!(
+        http(&d.ui, "PUT", "/v1/settings", Some(allow(true)))
+            .await
+            .0,
+        200
+    );
+    assert!(isolated(" off "), "the running computer at once");
+    let DaemonFrame::Configure { instructions, .. } = next_frame(&mut ws).await else {
+        panic!("expected the new note");
+    };
+    assert!(
+        instructions.contains("lets your computer reach"),
+        "{instructions}"
+    );
+
+    // Rules that cannot be set: the change says so, and a runner is kept out.
+    backend.isolation_fails.store(true, Relaxed);
+    let (status, body) = http(&d.ui, "PUT", "/v1/settings", Some(allow(false))).await;
+    assert_eq!(status, 502, "{body}");
+    assert!(body["message"].as_str().unwrap().contains("ada"), "{body}");
+    let mut again = open_runner(&d.agents, &backend.token("ada"), version, false).await;
+    let quiet = tokio::time::timeout(Duration::from_millis(300), again.next()).await;
+    assert!(quiet.is_err(), "no welcome: {quiet:?}");
+    let notice = eventually("refusal notice", Duration::from_secs(5), || async {
+        events(&d, &id)
+            .await
+            .into_iter()
+            .find(|e| e["kind"] == "runner_refused")
+    })
+    .await;
+    assert!(
+        notice["payload"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("could not be kept off"),
+        "{notice}"
+    );
 }

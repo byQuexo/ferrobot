@@ -303,3 +303,54 @@ async fn prefetch_downloads_a_missing_image() {
     assert!(docker.inspect_image(image).await.is_ok(), "{image} pulled");
     let _ = remove().await;
 }
+
+#[tokio::test]
+async fn isolation_blocks_the_host_except_the_daemon() {
+    let backend = DockerBackend::connect(DockerConfig {
+        image: std::env::var("FERROBOT_TEST_IMAGE")
+            .unwrap_or_else(|_| "ferrobot-runner:dev".into()),
+        name_prefix: "ferrobot-test-".into(),
+        ..DockerConfig::default()
+    })
+    .expect("docker client");
+    backend.ping().await.expect("docker engine reachable");
+    // A connection only needs the backlog: nothing has to accept.
+    let daemon = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let other = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = |l: &std::net::TcpListener| l.local_addr().unwrap().port();
+    let spec = SandboxSpec {
+        name: format!("iso{}", std::process::id()),
+        env: agent_env("test-token-isolation"),
+        labels: BTreeMap::new(),
+        image: None,
+        command: None,
+    };
+    let h = backend.create(&spec).await.expect("create");
+    let reaches = |p: u16| {
+        let (backend, h) = (&backend, &h);
+        async move {
+            let probe = format!("exec 3<>/dev/tcp/host.docker.internal/{p}");
+            let req = ExecRequest::new(["timeout", "5", "bash", "-c", probe.as_str()]);
+            backend.exec(h, &req).await.unwrap().exit_code == 0
+        }
+    };
+    assert!(reaches(port(&other)).await, "reachable before");
+
+    let daemon_at = ("host.docker.internal", port(&daemon));
+    backend.isolate(&h, true, daemon_at, None).await.unwrap();
+    backend
+        .isolate(&h, true, daemon_at, None)
+        .await
+        .expect("again");
+    assert!(!reaches(port(&other)).await, "the host is blocked");
+    assert!(reaches(port(&daemon)).await, "the daemon is not");
+    let out = backend
+        .exec(&h, &ExecRequest::new(["getent", "hosts", "example.com"]))
+        .await
+        .unwrap();
+    assert_eq!(out.exit_code, 0, "DNS works: {}", out.stderr);
+
+    backend.isolate(&h, false, daemon_at, None).await.unwrap();
+    assert!(reaches(port(&other)).await, "reachable when off");
+    backend.destroy(&h, true).await.unwrap();
+}
