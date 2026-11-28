@@ -28,8 +28,17 @@ const NOVA = `You are the operator's main agent: you take their tasks and bring 
 - When the answer arrives: add the style to your "launch" note with remember, say in one short sentence that you are bringing in a builder, then call create_agent with name "${TEAMMATE}", description "Builds web pages", these instructions: "${BUILDER}", and as task: build countdown.html, a countdown to the launch date in the style the operator picked. When it returns, reply in one short sentence.
 - When ${TEAMMATE}'s answer arrives, tell the operator in one sentence that countdown.html is ready in ${TEAMMATE}'s chat.`;
 
-const LAUNCH =
-  "We launch on Friday, Nov 27 at 14:00 UTC. Get a teammate to build a countdown page for it.";
+/** A week after the take, so the countdown always runs. */
+const LAUNCH = (() => {
+  const day = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+  const on = day.toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+  return `We launch on ${on} at 14:00 UTC. Get a teammate to build a countdown page for it.`;
+})();
 const LAUNCH_CHECK = {
   name: "launch-check",
   description: "Check a page on phone, tablet and desktop sizes",
@@ -291,8 +300,23 @@ async function hero(k) {
     });
     await k.click(thumb);
     const screen = page().locator(".screen-full");
-    await k.wait(screen.locator(".screen-canvas canvas"));
-    await k.hold(2600);
+    // Until the remote screen has drawn: its canvas starts black.
+    await k.offscreen(() =>
+      page().waitForFunction(
+        () => {
+          const c = document.querySelector(".screen-full .screen-canvas canvas");
+          if (!c?.width) return false;
+          const px = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+          for (let i = 0; i < px.length; i += 4 * 997)
+            if (px[i] + px[i + 1] + px[i + 2] > 90) return true;
+          return false;
+        },
+        null,
+        { timeout: 30_000 },
+      ),
+    );
+    // Uncut, so the countdown visibly ticks on its desktop.
+    await k.pause(2600);
     await k.click(screen.getByRole("button", { name: "Close" }));
   });
 
@@ -331,7 +355,8 @@ async function hero(k) {
     await k.click(box);
     await k.type(box, "/", 0);
     await k.wait(m.chat().getByRole("listbox", { name: "Commands" }));
-    await k.hold(2000);
+    // Uncut: the GIF needs the time to read the menu.
+    await k.pause(2200);
     await box.fill("");
     await k.zoom(null);
   });
