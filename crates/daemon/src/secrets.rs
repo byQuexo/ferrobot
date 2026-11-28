@@ -203,16 +203,25 @@ fn vault_get(items: &impl Items, key: &str) -> StoreResult<Option<String>> {
     };
     all.insert(key.to_owned(), old.clone());
     write_all(items, &all)?;
-    items.delete(key)?;
+    drop_old(items, key);
     Ok(Some(old))
 }
 
-/// Also drops an older daemon's own item, so it cannot come back on a later read.
 fn vault_set(items: &impl Items, key: &str, value: &str) -> StoreResult<()> {
     let mut all = read_all(items)?;
     all.insert(key.to_owned(), value.to_owned());
     write_all(items, &all)?;
-    items.delete(key)
+    drop_old(items, key);
+    Ok(())
+}
+
+/// Removes an older daemon's own item once the shared one holds the secret. Best effort: the
+/// shared item is read first, so a copy left behind (macOS may ask, and the operator may
+/// decline) is never used.
+fn drop_old(items: &impl Items, key: &str) {
+    if let Err(e) = items.delete(key) {
+        tracing::warn!(key, error = %e, "cannot remove an old keychain item");
+    }
 }
 
 fn vault_delete(items: &impl Items, key: &str) -> StoreResult<()> {
@@ -307,6 +316,9 @@ mod tests {
             Ok(())
         }
         fn delete(&self, account: &str) -> StoreResult<()> {
+            if account == "locked" {
+                return Err("declined".into());
+            }
             lock(&self.0).remove(account);
             Ok(())
         }
@@ -328,6 +340,18 @@ mod tests {
         vault_delete(&items, "provider:a").unwrap();
         assert_eq!(vault_get(&items, "provider:a").unwrap(), None);
         assert_eq!(vault_get(&items, "missing").unwrap(), None);
+        // macOS may refuse to remove an old item, e.g. when the operator declines its prompt.
+        items.set("locked", "sk-3").unwrap();
+        assert_eq!(
+            vault_get(&items, "locked").unwrap().as_deref(),
+            Some("sk-3"),
+            "read although the old item stays"
+        );
+        assert!(
+            vault_delete(&items, "locked").is_err(),
+            "a delete that leaves a copy says so"
+        );
+        lock(&items.0).remove("locked");
         let accounts: Vec<String> = lock(&items.0).keys().cloned().collect();
         assert_eq!(accounts, [ALL], "one item");
         let all: BTreeMap<String, String> =
