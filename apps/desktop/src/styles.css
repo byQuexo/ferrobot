@@ -1069,7 +1069,18 @@ kbd { padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 6
 .meta-pop label { display: flex; flex-direction: column; gap: 4px; font-weight: 500; color: var(--text-2); }
 .meta-pop-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .ctx-pop { top: auto; right: -8px; bottom: calc(100% + 16px); left: auto; }
-.ctx-pop .btn { align-self: flex-start; }
+.ctx-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ctx-note { display: flex; align-items: center; gap: 8px; }
+.ctx-note .hint { flex: 1; }
+.ctx-actions { display: flex; flex-direction: column; margin: 0 -8px -8px; padding-top: 4px; border-top: 1px solid var(--border); }
+.ctx-action {
+  display: grid; grid-template-columns: 16px 1fr; column-gap: 10px; align-items: center; padding: 8px; border: none;
+  border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.ctx-action:hover, .ctx-action:focus-visible { background: var(--surface-2); outline: none; }
+.ctx-action:disabled { opacity: 0.6; cursor: default; }
+.ctx-action svg { color: var(--text-2); }
+.ctx-action small { grid-column: 2; color: var(--text-2); font-size: 12px; }
 .ctx-ring {
   --ring: var(--accent);
   display: grid; place-items: center; width: 36px; height: 36px; flex: none; border: none; border-radius: 50%; background: transparent;

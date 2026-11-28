@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The context popover is tidier: the token count sits next to the title, Measure next to its note, and Compact now and New chat are menu rows with a one-line description each.
+
 ## [0.1.12] - 2026-11-28
 
 ### Added
