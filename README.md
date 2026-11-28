@@ -12,7 +12,7 @@
 [![macOS](https://img.shields.io/badge/macOS-universal-lightgrey?logo=apple)](#download)
 [![Windows](https://img.shields.io/badge/Windows-x64-lightgrey?logo=windows)](#download)
 
-![ferrobot demo: you ask your main agent nova for a launch countdown page; it asks which style you want on a question card, then asks to create a teammate and you approve; the new agent builder appears in the sidebar with its avatar and profile, works through its steps on its own computer and shares countdown.html, previewed live in the chat; builder's Docker computer; builder's report to nova and nova's reply; the note nova saved in its memory; Usage with the Claude plan limits and the estimated cost of the Claude Code calls](docs/assets/demo.gif)
+![ferrobot demo: you ask your main agent nova for a launch countdown page; it asks which style you want on a question card, then asks to create a teammate and you approve; the new agent builder appears in the sidebar with its avatar and profile, works through its steps on its own computer and shares countdown.html, previewed live in the chat; builder's Docker computer and its desktop with the countdown in Chromium; builder's report to nova and nova's reply; the note nova saved in its memory; the slash command menu with /task; Usage with the Claude plan limits and the estimated cost of the Claude Code calls](docs/assets/demo.gif)
 
 </div>
 
