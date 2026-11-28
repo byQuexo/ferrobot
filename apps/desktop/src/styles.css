@@ -1188,6 +1188,13 @@ kbd { padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 6
   border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); box-shadow: var(--shadow);
   animation: fade 0.2s var(--ease);
 }
+.version-banner {
+  position: absolute; grid-column: 2 / 3; grid-row: 1; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5;
+  display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(560px, calc(100% - 32px));
+  padding: 10px 14px; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--surface);
+  box-shadow: var(--shadow); font-size: 13px;
+}
+.version-banner svg { flex: none; color: var(--warn); }
 .call-bar .call-status { min-width: 0; max-width: 240px; }
 .call-bar .call-clock { flex: none; }
 .call-bar .icon-btn { border-radius: 50%; }

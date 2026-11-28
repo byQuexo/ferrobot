@@ -1745,3 +1745,16 @@ A review of the release before it shipped changed these decisions:
 - **Agent-made commands always need a card.** A command's prompt is later sent in the operator's
   name, so `add_command` shows the full prompt and Auto mode never skips it; the card stays out of
   Discord. A name taken while the card waits blocks Approve with `409` and leaves the card open.
+
+## A daemon left over from an update (2026-11-28)
+
+- After Settings → Update and restart from 0.1.11 to 0.1.12, the 0.1.11 daemon kept running and
+  the new app used it (it starts its own only when nothing answers on 7878). Tauri clears the
+  app's resources, and so stops its own daemon, on quit and on the updater's restart, so the old
+  app most likely ended without that cleanup; the exact cause is not known.
+- At start, the shell compares the version in `/v1/health` with its own. On a mismatch it asks
+  the system which process listens on the port (`lsof` and `ps` on macOS, `Get-NetTCPConnection`
+  on Windows) and stops it only when its executable is the app's own `ferrobotd`; then it starts
+  its own. A daemon started another way (a source build, another install) is never stopped:
+  Tim picked a banner for those over a shutdown route, which would have stopped one started on
+  purpose. The shell passes its version to the UI (`__FERROBOT_SHELL__.version`) for the banner.

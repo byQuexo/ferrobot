@@ -17,6 +17,7 @@ import {
 } from "./api.ts";
 import { AgentDialog } from "./components/AgentDialog.tsx";
 import { CallBar } from "./components/CallBar.tsx";
+import { DaemonVersion } from "./components/DaemonVersion.tsx";
 import { DashboardView } from "./components/Dashboards.tsx";
 import { FileViewer } from "./components/FileViewer.tsx";
 import { QuickSwitcher } from "./components/QuickSwitcher.tsx";
@@ -57,8 +58,9 @@ declare global {
   interface Window {
     /** Operator token injected by the desktop shell, if it found one. */
     __FERROBOT_TOKEN__?: string;
-    /** Set by the desktop shell: whether the app updater is set up and it started the daemon. */
-    __FERROBOT_SHELL__?: { updater: boolean; ownDaemon: boolean };
+    /** Set by the desktop shell: whether the app updater is set up, whether it started the
+     * daemon, and its version (absent before 0.1.13). */
+    __FERROBOT_SHELL__?: { updater: boolean; ownDaemon: boolean; version?: string };
   }
 }
 
@@ -409,6 +411,7 @@ export function App(): JSX.Element {
     <AppContext.Provider value={ctx}>
       <div class={`shell${withInfo ? " with-info" : ""}${rail ? " rail" : ""}`}>
         <CallBar />
+        <DaemonVersion />
         <Sidebar
           rail={rail}
           onRail={setRail}

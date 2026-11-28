@@ -8,6 +8,7 @@ All notable changes are listed here. The format follows
 
 ### Fixed
 
+- Updating the app could leave the previous version's daemon running, and the new app used it: features of the new version failed (for example **Measure now** with "Load failed") and computers on an older image kept showing "Restart to get the desktop". At start, the app now stops a daemon of another version when it is the app's own `ferrobotd` and starts its own; a daemon of another version started some other way is left running, with a banner saying which versions differ.
 - The context popover is tidier: the token count sits next to the title, Measure next to its note, and Compact now and New chat are menu rows with a one-line description each.
 
 ## [0.1.12] - 2026-11-28
