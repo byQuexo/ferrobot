@@ -30,6 +30,16 @@ const NOVA = `You are the operator's main agent: you take their tasks and bring 
 
 const LAUNCH =
   "We launch on Friday, Nov 27 at 14:00 UTC. Get a teammate to build a countdown page for it.";
+const LAUNCH_CHECK = {
+  name: "launch-check",
+  description: "Check a page on phone, tablet and desktop sizes",
+  prompt: "Check $ARGUMENTS on phone, tablet and desktop sizes and list what breaks.",
+  as_task: true,
+};
+/** Opens the newest HTML file in the agent's home in Chromium on its desktop, as an app window. */
+const OPEN_PAGE = `f=$(ls -t "$HOME"/*.html "$HOME"/*/*.html 2>/dev/null | head -n 1)
+[ -n "$f" ] && DISPLAY=:1 setsid -f "$HOME/.local/bin/chromium" --start-maximized --app="file://$f" \
+  </dev/null >/dev/null 2>&1`;
 
 const CUTS = {
   hero: [
@@ -108,6 +118,15 @@ async function greeted(name) {
   }
   await finished(name);
 }
+/** Turns the desktop on and waits for its image, so the teammate's computer gets it. */
+async function desktopReady() {
+  let clis = await api("PUT", "/v1/clis", { desktop: true });
+  for (let i = 0; i < 1200 && clis.status === "building"; i++) {
+    await sleep(500);
+    clis = await api("GET", "/v1/clis");
+  }
+  if (clis.status !== "ready") throw new Error(`the desktop image: ${clis.error ?? clis.status}`);
+}
 /** The provider DEMO_PROVIDER names; none (the mock) only for keyless dry runs. */
 async function demoProvider() {
   const provider = (await api("GET", "/v1/providers")).find((p) => p.name === PROVIDER);
@@ -182,6 +201,10 @@ async function hero(k) {
   await page().emulateMedia({ colorScheme: "dark" });
   await removeAgents([MAIN, TEAMMATE]);
   await api("PUT", "/v1/settings", { ...(await api("GET", "/v1/settings")), auto_mode: false });
+  const commands = await api("GET", "/v1/commands");
+  if (!commands.some((c) => c.name === LAUNCH_CHECK.name))
+    await api("PUT", "/v1/commands", [...commands, LAUNCH_CHECK]);
+  await desktopReady();
   const provider = await demoProvider();
   const { id } = await api("POST", "/v1/agents", {
     name: MAIN,
@@ -257,6 +280,22 @@ async function hero(k) {
   await k.hold(1600);
   await k.zoom(null);
 
+  await k.optional("desktop", async () => {
+    await k.caption("…with a desktop you can watch or take over");
+    const thumb = machine.getByRole("button", { name: `Open ${TEAMMATE}'s screen` });
+    await k.wait(thumb.locator("canvas"));
+    await k.offscreen(async () => {
+      const { id } = await agentNamed(TEAMMATE);
+      await api("POST", `/v1/agents/${id}/exec`, { cmd: ["sh", "-c", OPEN_PAGE] });
+      await sleep(4000);
+    });
+    await k.click(thumb);
+    const screen = page().locator(".screen-full");
+    await k.wait(screen.locator(".screen-canvas canvas"));
+    await k.hold(2600);
+    await k.click(screen.getByRole("button", { name: "Close" }));
+  });
+
   await k.caption(`Agents mail each other: ${TEAMMATE} reports back to ${MAIN}`);
   await m.open(MAIN);
   // The teammate's report goes out when its turn ends, and starts the main agent's next turn.
@@ -284,6 +323,18 @@ async function hero(k) {
   await k.zoom(note, 1.6);
   await k.hold(1500);
   await k.zoom(null);
+
+  await k.optional("commands", async () => {
+    await k.caption("Slash commands: your own prompts, and /task to keep at a goal");
+    const box = m.chat().locator("form.composer textarea");
+    await k.zoom(m.chat().locator("form.composer"), 1.4);
+    await k.click(box);
+    await k.type(box, "/", 0);
+    await k.wait(m.chat().getByRole("listbox", { name: "Commands" }));
+    await k.hold(2000);
+    await box.fill("");
+    await k.zoom(null);
+  });
 
   await k.optional("usage", async () => {
     // Reading a plan's limits runs the host's CLI for a few seconds; the daemon keeps them a minute.
