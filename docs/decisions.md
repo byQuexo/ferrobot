@@ -1758,3 +1758,19 @@ A review of the release before it shipped changed these decisions:
   its own. A daemon started another way (a source build, another install) is never stopped:
   Tim picked a banner for those over a shutdown route, which would have stopped one started on
   purpose. The shell passes its version to the UI (`__FERROBOT_SHELL__.version`) for the banner.
+
+## One keychain item on macOS (2026-11-28)
+
+- macOS asks for every keychain item whose access list does not name the reading program, and
+  each unsigned build is a new program to it, so every update asked once per stored secret. Tim
+  asked for one prompt, with Touch ID if possible.
+- On macOS all secrets now share one item (service `ferrobot`, account `all-secrets`, a JSON
+  map), read and written back under one lock. A secret an older daemon kept in its own item moves
+  in the first time it is read, and its own item is deleted; a write or delete also removes such
+  an item, so a stale copy cannot come back. Windows keeps one item per secret: Credential Manager
+  caps one at about 2.5 KB, which the Codex sign-in alone exceeds, and it does not prompt. Linux
+  keeps them too.
+- No Touch ID: the prompt of the login keychain takes only the password. Touch ID needs the data
+  protection keychain with a user-presence access control, which needs a signed app with a team
+  ID and a keychain entitlement. A stable signature (Developer ID) would also end the prompt after
+  updates altogether.

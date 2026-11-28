@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- On macOS, an update of the app asks for keychain access once instead of once for every stored key and token: all of them now share one keychain item. Each one moves there the first time it is used, which asks one last time for each.
+
 ### Fixed
 
 - Updating the app could leave the previous version's daemon running, and the new app used it: features of the new version failed (for example **Measure now** with "Load failed") and computers on an older image kept showing "Restart to get the desktop". At start, the app now stops a daemon of another version when it is the app's own `ferrobotd` and starts its own; a daemon of another version started some other way is left running, with a banner saying which versions differ.

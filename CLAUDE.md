@@ -102,7 +102,8 @@ Principles:
   `measure_now`) or, for proxied calls, the request's system
   prompt, tools and messages by size, scaled to the reported input tokens (sizes only, in memory).
 - `crates/daemon/src/api/providers.rs`, `secrets.rs` — model providers and
-  their keychain-stored keys; `crates/core/src/provider.rs` — provider kinds.
+  their keychain-stored keys (on macOS all secrets in one item, `all-secrets`, so an update asks
+  once); `crates/core/src/provider.rs` — provider kinds.
 - `crates/daemon/src/codex.rs` — host-side `codex app-server`: ChatGPT
   sign-in and tokens for `codex` providers (`auth.json` in the keychain,
   a private temp `CODEX_HOME` per run; tokens never enter a sandbox).
