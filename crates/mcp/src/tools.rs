@@ -296,6 +296,42 @@ pub struct CreateRoutineResult {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateRoutineArgs {
+    /// The routine's current name.
+    pub name: String,
+    /// A new name; omitted: unchanged.
+    pub new_name: Option<String>,
+    /// A new schedule (cron or `@daily`...); omitted: unchanged.
+    pub schedule: Option<String>,
+    /// A new message for every run; omitted: unchanged.
+    pub prompt: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RoutineNameArgs {
+    /// The routine's name.
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RoutineInfo {
+    pub id: i64,
+    pub name: String,
+    /// Cron expression or alias, in the operator's time zone.
+    pub schedule: String,
+    pub prompt: String,
+    /// Paused by the operator when false.
+    pub enabled: bool,
+    /// RFC 3339; `null` while paused.
+    pub next_run: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RoutineList {
+    pub routines: Vec<RoutineInfo>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct AddCommandArgs {
     /// What follows the `/`: 1-32 of `a-z`, `0-9` and `-`, starting with a letter, e.g.
     /// `weekly-report`. Not `task`.
@@ -797,6 +833,26 @@ impl FerrobotTools {
         Self { state }
     }
 
+    async fn own_routine(
+        &self,
+        me: AgentId,
+        name: &str,
+    ) -> Result<ferrobot_store::Routine, ErrorData> {
+        let name = name.trim();
+        self.state
+            .store
+            .list_routines(me)
+            .await
+            .map_err(store_err)?
+            .into_iter()
+            .find(|r| r.name == name)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "you have no routine named {name}; see list_routines"
+                ))
+            })
+    }
+
     #[tool(
         description = "List ferrobot's user guides: setup, model providers and keys, connectors and \
         OAuth, CLIs, tools and permissions, routines and memory, voice, usage and costs, \
@@ -1134,6 +1190,7 @@ impl FerrobotTools {
             name: args.name.trim().to_owned(),
             schedule: args.schedule.trim().to_owned(),
             prompt: args.prompt,
+            replaces: None,
         };
         let name = request.name.clone();
         let outcome = self
@@ -1154,6 +1211,101 @@ impl FerrobotTools {
                 note: PENDING_NOTE.into(),
             },
         }))
+    }
+
+    #[tool(
+        description = "List your routines: name, schedule, the message each run sends you, \
+        and the next run."
+    )]
+    async fn list_routines(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> ToolResult<RoutineList> {
+        let me = caller(&parts)?.0.id;
+        let routines = self
+            .state
+            .store
+            .list_routines(me)
+            .await
+            .map_err(store_err)?;
+        Ok(Json(RoutineList {
+            routines: routines
+                .into_iter()
+                .map(|r| {
+                    // The store's own serde writes it as RFC 3339.
+                    let next_run = serde_json::to_value(&r)
+                        .ok()
+                        .and_then(|v| v["next_run_at"].as_str().map(str::to_owned));
+                    RoutineInfo {
+                        id: r.id,
+                        name: r.name,
+                        schedule: r.schedule,
+                        prompt: r.prompt,
+                        enabled: r.enabled,
+                        next_run,
+                    }
+                })
+                .collect(),
+        }))
+    }
+
+    #[tool(
+        description = "Change one of your routines: its name, schedule or message (fields you \
+        leave out stay). Use it instead of adding a second routine for the same job. Like \
+        create_routine, the operator approves a card first unless Auto mode is on."
+    )]
+    async fn update_routine(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<UpdateRoutineArgs>,
+    ) -> ToolResult<CreateRoutineResult> {
+        let me = caller(&parts)?.0.id;
+        let old = self.own_routine(me, &args.name).await?;
+        let request = RoutineRequest {
+            name: args.new_name.map_or(old.name, |n| n.trim().to_owned()),
+            schedule: args.schedule.map_or(old.schedule, |s| s.trim().to_owned()),
+            prompt: args.prompt.unwrap_or(old.prompt),
+            replaces: Some(old.id),
+        };
+        let name = request.name.clone();
+        let outcome = self
+            .state
+            .notifier
+            .request_routine(me, request)
+            .await
+            .map_err(invalid)?;
+        Ok(Json(match outcome {
+            RoutineRequestOutcome::Created { id, when } => CreateRoutineResult {
+                status: "changed".into(),
+                routine_id: Some(id),
+                note: format!("Changed \"{name}\": {when}."),
+            },
+            RoutineRequestOutcome::Pending { .. } => CreateRoutineResult {
+                status: "pending".into(),
+                routine_id: None,
+                note: PENDING_NOTE.into(),
+            },
+        }))
+    }
+
+    #[tool(
+        description = "Delete one of your routines and its run history. No card: it only \
+        stops work."
+    )]
+    async fn delete_routine(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<RoutineNameArgs>,
+    ) -> ToolResult<Ack> {
+        let me = caller(&parts)?.0.id;
+        let routine = self.own_routine(me, &args.name).await?;
+        self.state
+            .store
+            .delete_routine(routine.id)
+            .await
+            .map_err(store_err)?;
+        self.state.notifier.routines_changed(me);
+        Ok(Json(Ack { ok: true }))
     }
 
     #[tool(
@@ -1667,7 +1819,9 @@ pub(crate) fn group_of(tool: &str) -> Option<ToolGroup> {
         | "react" | "send_to_discord" | "finish_task" | "add_command" => ToolGroup::Operator,
         "create_agent" | "set_agent_tools" => ToolGroup::CreateAgents,
         "add_connector" | "propose_cli" => ToolGroup::AddConnectors,
-        "create_routine" => ToolGroup::Routines,
+        "create_routine" | "list_routines" | "update_routine" | "delete_routine" => {
+            ToolGroup::Routines
+        }
         "desktop" => ToolGroup::Desktop,
         _ => return None,
     })

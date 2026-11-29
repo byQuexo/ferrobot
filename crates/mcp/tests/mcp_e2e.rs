@@ -114,11 +114,13 @@ async fn tools_act_as_the_authenticated_agent() {
             "assign_task",
             "create_agent",
             "create_routine",
+            "delete_routine",
             "forget",
             "hang_up",
             "invite_to_call",
             "list_agents",
             "list_guides",
+            "list_routines",
             "list_tasks",
             "propose_cli",
             "react",
@@ -128,7 +130,8 @@ async fn tools_act_as_the_authenticated_agent() {
             "remember",
             "send_message",
             "set_agent_tools",
-            "share_file"
+            "share_file",
+            "update_routine"
         ]
     );
 

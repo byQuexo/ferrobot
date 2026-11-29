@@ -2098,6 +2098,11 @@ export interface components {
             schedule: string;
             prompt: string;
             requester: components["schemas"]["AgentId"];
+            /**
+             * Format: int64
+             * @description The routine it changes; `null`: a new one.
+             */
+            replaces?: number | null;
             /** @enum {string} */
             kind: "create_routine";
         } | {

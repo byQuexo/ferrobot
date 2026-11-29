@@ -179,7 +179,7 @@
           "type": "object"
         },
         {
-          "description": "An agent wants a routine of its own (`create_routine` tool): `prompt` reaches it on\n`schedule` (cron, the daemon's time zone).",
+          "description": "An agent wants a routine of its own (`create_routine` tool), or to change one\n(`update_routine`): `prompt` reaches it on `schedule` (cron, the daemon's time zone).",
           "properties": {
             "kind": {
               "enum": [
@@ -192,6 +192,14 @@
             },
             "prompt": {
               "type": "string"
+            },
+            "replaces": {
+              "description": "The routine it changes; `null`: a new one.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "requester": {
               "$ref": "#/$defs/AgentId"

@@ -133,13 +133,16 @@ pub enum Approval {
         as_task: bool,
         requester: AgentId,
     },
-    /// An agent wants a routine of its own (`create_routine` tool): `prompt` reaches it on
-    /// `schedule` (cron, the daemon's time zone).
+    /// An agent wants a routine of its own (`create_routine` tool), or to change one
+    /// (`update_routine`): `prompt` reaches it on `schedule` (cron, the daemon's time zone).
     CreateRoutine {
         name: String,
         schedule: String,
         prompt: String,
         requester: AgentId,
+        /// The routine it changes; `null`: a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaces: Option<i64>,
     },
     /// An agent wants to give an agent it created more tools (`set_agent_tools` tool). The new
     /// sets replace the target's; `null` leaves that set as it is.

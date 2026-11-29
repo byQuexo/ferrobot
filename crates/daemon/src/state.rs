@@ -482,6 +482,11 @@ impl ferrobot_mcp::MailboxNotifier for AppState {
         self.publish(UiEvent::MemoryChanged { agent_id: agent });
     }
 
+    fn routines_changed(&self, agent: AgentId) {
+        self.scheduler.notify_one();
+        self.publish(UiEvent::RoutinesChanged { agent_id: agent });
+    }
+
     fn global_memory_changed(&self) {
         crate::agents::global_memory_changed(self);
     }

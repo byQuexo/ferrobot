@@ -65,6 +65,8 @@ pub struct RoutineRequest {
     /// 5-field cron expression or alias, in the daemon's time zone.
     pub schedule: String,
     pub prompt: String,
+    /// The requester's routine this replaces (`update_routine`); `None`: a new one.
+    pub replaces: Option<i64>,
 }
 
 /// An agent's slash command for the operator (`add_command` tool).
@@ -158,6 +160,10 @@ pub trait MailboxNotifier: Send + Sync + 'static {
     /// A tool enqueued a message, so the daemon can dispatch it (and wake
     /// the recipient unless `message.priority == Some(false)`).
     fn message_enqueued(&self, message: &MailMessage);
+    /// A tool deleted one of the agent's routines.
+    fn routines_changed(&self, agent: AgentId) {
+        let _ = agent;
+    }
     /// A tool changed the agent's memory.
     fn memory_changed(&self, agent: AgentId) {
         let _ = agent;

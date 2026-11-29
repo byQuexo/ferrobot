@@ -8366,7 +8366,7 @@
           },
           {
             "type": "object",
-            "description": "An agent wants a routine of its own (`create_routine` tool): `prompt` reaches it on\n`schedule` (cron, the daemon's time zone).",
+            "description": "An agent wants a routine of its own (`create_routine` tool), or to change one\n(`update_routine`): `prompt` reaches it on `schedule` (cron, the daemon's time zone).",
             "required": [
               "name",
               "schedule",
@@ -8386,6 +8386,14 @@
               },
               "requester": {
                 "$ref": "#/components/schemas/AgentId"
+              },
+              "replaces": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "The routine it changes; `null`: a new one."
               },
               "kind": {
                 "type": "string",

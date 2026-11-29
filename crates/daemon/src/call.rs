@@ -23,6 +23,10 @@ const AGENTS_NOTE: &str = "(Call among agents: the operator is not in it but may
     agent in it reads every line. Reply in a few short sentences when you are asked or add \
     something new, otherwise reply exactly (pass); never repeat what was said. Talk to the others \
     in your reply, not with send_message. The call ends when nobody adds anything.)\n\n";
+/// Sent to an agent whose working turn the end of a call or group cut off.
+const CARRY_ON: &str = "[ferrobot] The call ended while you were still working on something you \
+started in it, and cut that turn off. Carry on with it here in your chat, then tell your \
+operator the outcome.";
 /// What an agent replies when it has nothing to add; never a line (nor spoken by the UI).
 const PASS: &str = "(pass)";
 /// Leads every call message, so agents talk like on the phone.
@@ -612,7 +616,7 @@ impl AppState {
     }
 
     /// The call or group ends: the room turn holding the floor is cut off and queued ones never
-    /// run.
+    /// run; one that was already using tools goes on in the agent's chat.
     async fn silence(&self, call: &Call, room: i64) {
         if let Some(Floor {
             agent,
@@ -621,6 +625,7 @@ impl AppState {
         }) = &call.floor
         {
             self.hub.interrupt_turn(*agent, turn);
+            self.carry_on(*agent, turn).await;
         }
         match self.store.cancel_room_messages(room).await {
             Ok(ids) => {
@@ -634,6 +639,28 @@ impl AppState {
             room_id: room,
             agent: None,
         });
+    }
+
+    async fn carry_on(&self, agent: AgentId, turn: &str) {
+        let working = self
+            .store
+            .turn_events(agent, turn.to_owned())
+            .await
+            .is_ok_and(|events| events.iter().any(|e| e.kind == "tool_use"));
+        if !working {
+            return;
+        }
+        match self
+            .store
+            .enqueue_message(Sender::User, agent, CARRY_ON.to_owned(), None)
+            .await
+        {
+            Ok(m) => {
+                self.message_arrived(agent);
+                self.publish(UiEvent::Message { message: m });
+            }
+            Err(e) => tracing::warn!(error = %e, "work cut off by the call's end not resumed"),
+        }
     }
 
     /// Hands a free floor to the next member due, with the message that starts its turn, and

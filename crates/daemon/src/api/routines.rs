@@ -160,6 +160,38 @@ async fn add(
     Ok(routine)
 }
 
+/// Creates `requester`'s routine, or changes its routine `replaces` (kept enabled or not).
+async fn save(
+    state: &AppState,
+    requester: AgentId,
+    (name, schedule, prompt): (String, String, String),
+    replaces: Option<i64>,
+) -> Result<Routine, ApiError> {
+    let timezone = state.settings.default_timezone.clone();
+    let Some(id) = replaces else {
+        return add(state, requester, name, schedule, prompt, timezone, true).await;
+    };
+    let mut routine = state.store.get_routine(id).await?;
+    if routine.agent_id != requester {
+        return Err(ApiError::NotFound(format!("routine {id} not found")));
+    }
+    let mine = state.store.list_routines(requester).await?;
+    if mine.iter().any(|r| r.name == name && r.id != id) {
+        return Err(ApiError::Conflict(format!(
+            "you already have a routine named {name}"
+        )));
+    }
+    routine.name = name;
+    routine.schedule = schedule;
+    routine.prompt = prompt;
+    routine.timezone = timezone;
+    routine.next_run_at =
+        scheduler::next_run(&routine.schedule, &routine.timezone, routine.enabled)?;
+    let routine = state.store.update_routine(routine).await?;
+    changed(state, &routine);
+    Ok(routine)
+}
+
 /// An agent's own routine: created at once in Auto mode, else after the operator approves a
 /// card in the chat they use for it.
 pub(crate) async fn request(
@@ -172,27 +204,30 @@ pub(crate) async fn request(
     let timezone = state.settings.default_timezone.clone();
     let when = Schedule::parse(&req.schedule, &timezone)?.describe();
     let when = when.trim_end_matches('.');
-    if state
-        .store
-        .list_routines(requester)
-        .await?
+    let mine = state.store.list_routines(requester).await?;
+    if mine
         .iter()
-        .any(|r| r.name == req.name)
+        .any(|r| r.name == req.name && Some(r.id) != req.replaces)
     {
         return Err(ApiError::Conflict(format!(
             "you already have a routine named {}",
             req.name
         )));
     }
+    let old = match req.replaces {
+        Some(id) => Some(
+            mine.into_iter()
+                .find(|r| r.id == id)
+                .ok_or_else(|| ApiError::NotFound(format!("routine {id} not found")))?,
+        ),
+        None => None,
+    };
     if crate::api::settings::auto_mode(state).await {
-        let routine = add(
+        let routine = save(
             state,
             requester,
-            req.name,
-            req.schedule,
-            req.prompt,
-            timezone,
-            true,
+            (req.name, req.schedule, req.prompt),
+            req.replaces,
         )
         .await?;
         return Ok(RoutineRequestOutcome::Created {
@@ -201,18 +236,29 @@ pub(crate) async fn request(
         });
     }
     let who = state.store.get_agent(requester).await?.name;
+    let (title, ask) = match &old {
+        Some(old) => (
+            format!("{who} wants to change a routine"),
+            format!("Change the routine \"{}\" of {who}?", old.name),
+        ),
+        None => (
+            format!("{who} wants a routine"),
+            format!("Add the routine \"{}\" for {who}?", req.name),
+        ),
+    };
     let prompt = format!(
-        "Add the routine \"{}\" for {who}?\nWhen: {when} ({timezone})\nMessage: {}",
+        "{ask}\nName: {}\nWhen: {when} ({timezone})\nMessage: {}",
         req.name, req.prompt
     );
     let card = QuestionEvent::approval(
-        format!("{who} wants a routine"),
+        title,
         prompt,
         Approval::CreateRoutine {
             name: req.name,
             schedule: req.schedule,
             prompt: req.prompt,
             requester,
+            replaces: req.replaces,
         },
     )
     .in_turn(state.hub.current_turn(requester));
@@ -235,24 +281,25 @@ pub(crate) async fn answer_card(
         schedule,
         prompt,
         requester,
+        replaces,
     } = approval
     else {
         return Err(ApiError::Internal("not a routine card".into()));
     };
     let note = if approves(&answers) {
-        let routine = add(
-            state,
-            *requester,
-            name.clone(),
-            schedule.clone(),
-            prompt.clone(),
-            state.settings.default_timezone.clone(),
-            true,
-        )
-        .await?;
-        let when = routine_view(routine).schedule_text;
-        let when = when.trim_end_matches('.');
-        format!("The operator approved your routine \"{name}\": {when}.")
+        let fields = (name.clone(), schedule.clone(), prompt.clone());
+        match save(state, *requester, fields, *replaces).await {
+            Ok(routine) => {
+                let when = routine_view(routine).schedule_text;
+                let when = when.trim_end_matches('.');
+                format!("The operator approved your routine \"{name}\": {when}.")
+            }
+            Err(ApiError::NotFound(_) | ApiError::Conflict(_)) => format!(
+                "The operator approved your routine \"{name}\", but your routines changed \
+                 meanwhile; check them with list_routines and ask again."
+            ),
+            Err(e) => return Err(e),
+        }
     } else {
         format!("The operator declined your routine \"{name}\".")
     };

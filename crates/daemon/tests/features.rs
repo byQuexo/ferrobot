@@ -6008,6 +6008,44 @@ async fn calls_with_two_agents_move_into_a_room_where_agents_speak_one_at_a_time
     answer(&mut ann_ws, ann_turn, "late words").await;
     turns_done(&d, ann, 10).await;
     assert_eq!(room_lines(&d, second).await.len(), 1, "only the operator's");
+
+    // A cut-off turn that was already using tools goes on in the agent's own chat.
+    put(vec![ann, bob]).await;
+    say("Start the morning run.").await;
+    let (ann_turn, _, _) = next_turn(&mut ann_ws).await;
+    let used = RunnerFrame::Event {
+        turn_id: ann_turn.clone(),
+        event: ferrobot_core::protocol::TurnEvent::ToolUse {
+            id: Some("t1".into()),
+            name: "bash".into(),
+            input: json!({"command": "./refresh.sh"}),
+        },
+    };
+    send(&mut ann_ws, &used).await;
+    eventually("the tool use stored", Duration::from_secs(5), || async {
+        let events = d
+            .state
+            .store
+            .turn_events(ann, ann_turn.clone())
+            .await
+            .unwrap();
+        events.iter().any(|e| e.kind == "tool_use").then_some(())
+    })
+    .await;
+    assert_eq!(put(vec![]).await.0, 200);
+    match next_frame(&mut ann_ws).await {
+        DaemonFrame::Interrupt { turn_id } => assert_eq!(turn_id, ann_turn),
+        other => panic!("expected the turn cut off, got {other:?}"),
+    }
+    answer_with(&mut ann_ws, ann_turn, "", Interrupted).await;
+    let (carry_on, _, body) = next_turn(&mut ann_ws).await;
+    assert!(
+        body.contains("Carry on with it here in your chat"),
+        "{body}"
+    );
+    answer(&mut ann_ws, carry_on, "Done: the run finished.").await;
+    turns_done(&d, ann, 12).await;
+    quiet(&mut bob_ws).await;
     put(vec![dot, eve]).await;
     say("Anyone?").await;
     assert_eq!(
@@ -7032,6 +7070,7 @@ async fn agents_create_routines_with_approval_or_in_auto_mode() {
         name: name.into(),
         schedule: schedule.into(),
         prompt: "Summarise yesterday's mail".into(),
+        replaces: None,
     };
     let d = start(Arc::new(StatefulBackend::default()), None, "127.0.0.1:0").await;
     let ada = create_id(&d, json!({"name": "ada"})).await;
@@ -7128,6 +7167,68 @@ async fn agents_create_routines_with_approval_or_in_auto_mode() {
     let mut names = routines().await;
     names.sort();
     assert_eq!(names, ["digest", "hourly"]);
+}
+
+#[tokio::test]
+async fn agents_list_change_and_delete_their_own_routines() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ada = create_id(&d, json!({"name": "ada"})).await;
+    let auto = |on: bool| Some(json!({ "auto_mode": on }));
+    assert_eq!(http(&d.ui, "PUT", "/v1/settings", auto(true)).await.0, 200);
+    let as_ada = mcp_as(&d, backend.token("ada")).await;
+    let morning = json!({"name": "morning", "schedule": "0 8 * * 1-5", "prompt": "Sort the mail"});
+    assert_eq!(
+        call(&as_ada, "create_routine", morning).await["status"],
+        "created"
+    );
+    let listed = call(&as_ada, "list_routines", json!({})).await;
+    let first = &listed["routines"][0];
+    assert_eq!(
+        (&first["name"], &first["prompt"]),
+        (&json!("morning"), &json!("Sort the mail"))
+    );
+    assert!(first["next_run"].is_string(), "{listed}");
+
+    // A change waits for the operator's card, like a new routine, and keeps the routine.
+    assert_eq!(http(&d.ui, "PUT", "/v1/settings", auto(false)).await.0, 200);
+    let change = json!({"name": "morning", "prompt": "Sort the mail, then refresh the dashboard"});
+    let asked = call(&as_ada, "update_routine", change).await;
+    assert_eq!(asked["status"], "pending", "{asked}");
+    let card = events(&d, &ada)
+        .await
+        .into_iter()
+        .rfind(|e| e["payload"]["approval"]["kind"] == "create_routine")
+        .unwrap();
+    assert_eq!(card["payload"]["approval"]["replaces"], first["id"]);
+    let prompt = card["payload"]["card"]["questions"][0]["prompt"]
+        .as_str()
+        .unwrap();
+    assert!(
+        prompt.contains("Change the routine \"morning\""),
+        "{prompt}"
+    );
+    let qid = card["id"].as_i64().unwrap();
+    assert_eq!(decide(&d, &ada, qid, "approve").await.0, 202);
+    let listed = call(&as_ada, "list_routines", json!({})).await;
+    assert_eq!(listed["routines"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["routines"][0]["id"], first["id"]);
+    assert_eq!(
+        listed["routines"][0]["prompt"],
+        "Sort the mail, then refresh the dashboard"
+    );
+
+    // Deleting needs no card.
+    let gone = call(&as_ada, "delete_routine", json!({"name": "morning"})).await;
+    assert_eq!(gone["ok"], true);
+    assert_eq!(
+        call(&as_ada, "list_routines", json!({})).await["routines"],
+        json!([])
+    );
+    let args = json!({"name": "morning"}).as_object().cloned().unwrap();
+    let request = rmcp::model::CallToolRequestParams::new("delete_routine").with_arguments(args);
+    let err = as_ada.call_tool(request).await.unwrap_err().to_string();
+    assert!(err.contains("see list_routines"), "{err}");
 }
 
 #[tokio::test]
@@ -7362,6 +7463,10 @@ async fn agents_name_new_agents_by_the_operators_convention() {
     assert!(
         !instructions.contains("Greek gods"),
         "bob cannot create agents: {instructions}"
+    );
+    assert!(
+        instructions.contains("starting with \"Blocked:\""),
+        "bob works on tasks: {instructions}"
     );
     drop(ada);
     let mut ada = open_runner(

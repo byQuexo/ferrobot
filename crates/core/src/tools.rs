@@ -21,7 +21,7 @@ pub enum ToolGroup {
     CreateAgents,
     /// `add_connector`.
     AddConnectors,
-    /// `create_routine`.
+    /// `create_routine`, `list_routines`, `update_routine`, `delete_routine`.
     Routines,
     /// The shell, and with it every CLI on the agent's computer.
     Shell,

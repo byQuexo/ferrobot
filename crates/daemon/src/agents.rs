@@ -402,6 +402,14 @@ reusable prompt, offer to turn it into one, e.g. \"This sounds like a good case 
 shall I add /weekly-report for you?\" If they agree or ask for one, use add_command; they approve \
 it on a card.";
 
+/// For agents with the Team group: a task's answer goes back once, so blocked and resumed work
+/// must be reported.
+const TASKS_NOTE: &str = "Tasks from other agents: your turn's final answer goes back to whoever \
+gave you the task, once. When you are blocked (waiting for your operator, a sign-in, a missing \
+tool), say so in that answer, starting with \"Blocked:\" and what would unblock you. When you \
+later carry on with a task you already answered, for example after your operator unblocked it, \
+send its outcome to whoever gave it to you with send_message: nobody hears about it otherwise.";
+
 pub(crate) const SKILLS_CLI: &str = "npx -y skills@1.9.1";
 /// For agents with a shell: skills from skills.sh, installed in their home and followed by hand,
 /// so every harness can use them.
@@ -444,6 +452,9 @@ pub(crate) async fn runner_instructions(state: &AppState, agent: &Agent) -> Stri
         parts.push(format!(
             "Name the agents you create like this (the operator's convention): {names}"
         ));
+    }
+    if agent.tools.contains(&ToolGroup::Team) {
+        parts.push(TASKS_NOTE.to_owned());
     }
     if agent.tools.contains(&ToolGroup::Shell) {
         parts.push(skills_note());
