@@ -19,7 +19,7 @@ pub use cli::{Account, Cli, CliSignIn, Install};
 pub use connector::{Connector, ConnectorAuth};
 pub use error::CoreError;
 pub use mail::{MailMessage, MailStatus, Sender, is_reaction};
-pub use provider::{Provider, ProviderKind, UpstreamAuth};
+pub use provider::{Provider, ProviderKind, ThinkingLevel, UpstreamAuth};
 pub use tools::ToolGroup;
 
 /// Human-readable project name (also set in the workspace `Cargo.toml` and README).

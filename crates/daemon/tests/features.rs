@@ -1596,6 +1596,7 @@ fn agent_request(name: &str) -> ferrobot_mcp::AgentRequest {
         character: None,
         tools: None,
         connectors: None,
+        thinking: None,
     }
 }
 
@@ -1607,6 +1608,7 @@ fn agent_spec(name: &str) -> ferrobot_daemon::agents::AgentSpec {
         character: None,
         provider_id: None,
         model: None,
+        thinking: None,
         tools: None,
         connectors: None,
         tags: Vec::new(),
@@ -2068,6 +2070,8 @@ async fn echo_upstream() -> String {
             "session": header("x-session-id"),
             "cache_control": body.get("cache_control"),
             "model": body.get("model"),
+            "reasoning": body.get("reasoning"),
+            "reasoning_effort": body.get("reasoning_effort"),
             "query": parts.uri.query(),
             "accounts": parts.headers.get_all("chatgpt-account-id").iter()
                 .filter_map(|v| v.to_str().ok()).collect::<Vec<_>>(),
@@ -2571,6 +2575,80 @@ async fn agents_use_their_call_model_only_while_in_a_call() {
     assert_eq!(model().await, "slow/model");
     let bad = json!({"provider": "elevenlabs", "call_pause": 9});
     assert_eq!(put_voice(&d, bad).await.0, 400);
+}
+
+#[tokio::test]
+async fn agents_think_as_hard_as_set_for_their_model_and_call_model() {
+    let upstream = echo_upstream().await;
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let body = json!({"name": "or", "kind": "openrouter", "base_url": format!("{upstream}/v1"),
+                      "api_key": "k", "default_model": "m"});
+    let (_, p) = http(&d.ui, "POST", "/v1/providers", Some(body)).await;
+    let ann = create(
+        &d,
+        json!({"name": "ann", "provider_id": p["id"], "thinking": "high"}),
+    )
+    .await;
+    assert_eq!(ann["thinking"], "high", "{ann}");
+    let id = ann["id"].as_str().unwrap();
+    let sent = || {
+        let bearer = format!("Bearer {}", backend.token("ann"));
+        let ui = d.agents.clone();
+        async move {
+            let body = json!({"model": "m", "messages": [], "reasoning_effort": "low"});
+            let headers = [
+                ("authorization", bearer.as_str()),
+                ("content-type", "application/json"),
+            ];
+            let body = body.to_string();
+            let path = "/model/chat/completions";
+            let (_, _, out) = http_raw(&ui, "POST", path, &headers, body.as_bytes()).await;
+            serde_json::from_slice::<Value>(&out).unwrap()
+        }
+    };
+    let echoed = sent().await;
+    assert_eq!(echoed["reasoning"], json!({"effort": "high"}), "{echoed}");
+    assert_eq!(
+        echoed["reasoning_effort"],
+        Value::Null,
+        "OpenRouter's own field only"
+    );
+
+    // In a call, the call model thinks as set for it.
+    let voice = json!({"provider": "elevenlabs", "api_key": "xi-k",
+                       "call_models": {id: "quick/model"}, "call_thinking": {id: "low"}});
+    assert_eq!(put_voice(&d, voice).await.0, 200);
+    let in_call = Some(json!({"agents": [id]}));
+    assert_eq!(http(&d.ui, "PUT", "/v1/call", in_call).await.0, 200);
+    assert_eq!(sent().await["reasoning"], json!({"effort": "low"}));
+    assert_eq!(
+        http(&d.ui, "PUT", "/v1/call", Some(json!({"agents": []})))
+            .await
+            .0,
+        200
+    );
+
+    // Back to the provider's default: the request is left as it was.
+    let path = format!("/v1/agents/{id}");
+    let (status, ann) = http(&d.ui, "PATCH", &path, Some(json!({"thinking": null}))).await;
+    assert_eq!((status, &ann["thinking"]), (200, &Value::Null));
+    let echoed = sent().await;
+    assert_eq!(
+        (&echoed["reasoning"], &echoed["reasoning_effort"]),
+        (&Value::Null, &json!("low"))
+    );
+
+    // An agent sets it for one it creates; the card shows it.
+    let auto = Some(json!({"auto_mode": true}));
+    assert_eq!(http(&d.ui, "PUT", "/v1/settings", auto).await.0, 200);
+    let as_ann = mcp_as(&d, backend.token("ann")).await;
+    let args = json!({"name": "scout", "description": "Research", "thinking": "max"});
+    let made = call(&as_ann, "create_agent", args).await;
+    assert_eq!(made["status"], "created", "{made}");
+    let scout = made["agent_id"].as_str().unwrap();
+    let (_, scout) = http(&d.ui, "GET", &format!("/v1/agents/{scout}"), None).await;
+    assert_eq!(scout["thinking"], "max");
 }
 
 #[tokio::test]

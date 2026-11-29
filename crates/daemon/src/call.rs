@@ -371,6 +371,21 @@ impl AppState {
     }
 
     /// The model the operator picked for `agent`'s turns in a call, while it is in one.
+    /// How hard `agent`'s model thinks now: in a call with a call model, that model's level;
+    /// otherwise its own.
+    pub async fn thinking(
+        &self,
+        agent: &ferrobot_core::Agent,
+    ) -> Option<ferrobot_core::ThinkingLevel> {
+        if self.in_call(agent.id).await
+            && let Ok(voice) = crate::api::voice::load(self).await
+            && voice.call_models.contains_key(&agent.id)
+        {
+            return voice.call_thinking.get(&agent.id).copied();
+        }
+        agent.thinking
+    }
+
     pub async fn call_model(&self, agent: AgentId) -> Option<String> {
         if !self.in_call(agent).await {
             return None;

@@ -5,7 +5,7 @@ use ferrobot_core::question::{
 };
 use ferrobot_core::{
     Account, Agent, AgentId, AgentName, AvatarCharacter, Cli, ConnectorAuth, Install, MailMessage,
-    Sender, ToolGroup, mention,
+    Sender, ThinkingLevel, ToolGroup, mention,
 };
 use ferrobot_store::StoreError;
 use rmcp::handler::server::tool::{Extension, ToolCallContext};
@@ -243,6 +243,10 @@ pub struct CreateAgentArgs {
     pub tools: Option<Vec<ToolGroup>>,
     /// Names of your connectors it gets. Omitted: all of yours.
     pub connectors: Option<Vec<String>>,
+    /// How hard its model (the same as yours) thinks: `low` for quick, simple work up to `max`
+    /// for the hardest problems; higher costs more and takes longer. Omitted: the provider's
+    /// default. Which levels a model takes depends on the model.
+    pub thinking: Option<ThinkingLevel>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1172,6 +1176,7 @@ impl FerrobotTools {
             character: args.character,
             tools: args.tools,
             connectors: args.connectors,
+            thinking: args.thinking,
         };
         if let Some(task) = &task {
             // Before the operator is asked, so a task too long as stored creates no agent.

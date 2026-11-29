@@ -299,6 +299,10 @@ const MIGRATIONS: &[&str] = &[
     r"
     ALTER TABLE connectors ADD COLUMN tools TEXT;
     ",
+    // v24: how hard the agent's model thinks (`low` ... `max`); NULL = the provider's default
+    r"
+    ALTER TABLE agents ADD COLUMN thinking TEXT;
+    ",
 ];
 
 pub(crate) fn run(conn: &mut Connection) -> Result<(), StoreError> {
@@ -606,6 +610,25 @@ mod tests {
             })
             .unwrap();
         assert_eq!((command, env), (None, None));
+    }
+
+    #[test]
+    fn v24_agents_think_as_their_provider_does() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..23] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 23).unwrap();
+        conn.execute_batch(
+            "INSERT INTO agents (id, name, instructions, status, created_at)
+             VALUES ('a', 'scout', '', 'created', '2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+        run(&mut conn).unwrap();
+        let thinking: Option<String> = conn
+            .query_row("SELECT thinking FROM agents", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(thinking, None);
     }
 
     #[test]

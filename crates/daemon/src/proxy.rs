@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use futures_util::StreamExt;
 
-use ferrobot_core::{Provider, ProviderKind, UpstreamAuth};
+use ferrobot_core::{Provider, ProviderKind, ThinkingLevel, UpstreamAuth};
 use ferrobot_store::{Tokens, UsageStatus};
 
 use crate::usage::{Call, Family, Meter};
@@ -240,6 +240,62 @@ fn with_model(body: axum::body::Bytes, model: &str) -> axum::body::Bytes {
         }
         _ => body,
     }
+}
+
+/// A model call with the agent's call model (in a call) and thinking level put in.
+async fn as_set(
+    state: &AppState,
+    agent: &ferrobot_core::Agent,
+    route: &Route,
+    mut body: axum::body::Bytes,
+) -> axum::body::Bytes {
+    if body_names_model(&route.api)
+        && let Some(model) = state.call_model(agent.id).await
+    {
+        body = with_model(body, &model);
+    }
+    match state.thinking(agent).await {
+        Some(level) => with_thinking(body, &route.api, route.openrouter, level),
+        None => body,
+    }
+}
+
+/// Sets how hard the model thinks, in the request's own field for it (the API's effort level).
+fn with_thinking(
+    body: axum::body::Bytes,
+    api: &Api,
+    openrouter: bool,
+    level: ThinkingLevel,
+) -> axum::body::Bytes {
+    let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return body;
+    };
+    let Some(obj) = json.as_object_mut() else {
+        return body;
+    };
+    let effort = serde_json::Value::from(level.as_str());
+    let (parent, other) = match api {
+        Api::Anthropic | Api::Bedrock | Api::Vertex { .. } => ("output_config", None),
+        Api::Responses => ("reasoning", None),
+        Api::ChatCompletions if openrouter => ("reasoning", Some("reasoning_effort")),
+        Api::ChatCompletions => {
+            obj.insert("reasoning_effort".into(), effort);
+            return serde_json::to_vec(&json).map_or(body, axum::body::Bytes::from);
+        }
+        Api::BedrockControl | Api::GeminiNative => return body,
+    };
+    if let Some(other) = other {
+        obj.remove(other);
+    }
+    // Merged, so the request's other settings there (e.g. a response format) stay.
+    let entry = obj.entry(parent).or_insert_with(|| serde_json::json!({}));
+    match entry.as_object_mut() {
+        Some(inner) => {
+            inner.insert("effort".into(), effort);
+        }
+        None => *entry = serde_json::json!({ "effort": effort }),
+    }
+    serde_json::to_vec(&json).map_or(body, axum::body::Bytes::from)
 }
 
 /// `OpenRouter` caches Claude only when asked; one top-level `cache_control`
@@ -540,11 +596,11 @@ async fn forward(
         return refuse(call, StatusCode::NOT_FOUND, "invalid path");
     }
     let family = generation(&route.api, &path);
-    if family.is_some() && body_names_model(&route.api) {
-        if let Some(model) = state.call_model(agent.id).await {
-            body = with_model(body, &model);
+    if family.is_some() {
+        body = as_set(&state, &agent, &route, body).await;
+        if body_names_model(&route.api) {
+            call.model_from_body(&body);
         }
-        call.model_from_body(&body);
     }
     call.measure(family, &body);
     // Only the chat completions driver can drop every tool; the other harnesses keep their own.
@@ -667,6 +723,52 @@ mod tests {
     use axum::http::Method;
 
     use super::*;
+
+    #[test]
+    fn thinking_goes_into_each_apis_own_field() {
+        let rewrite = |api: &Api, openrouter: bool, body: serde_json::Value| {
+            let body = axum::body::Bytes::from(serde_json::to_vec(&body).unwrap());
+            let out = with_thinking(body, api, openrouter, ThinkingLevel::Xhigh);
+            serde_json::from_slice::<serde_json::Value>(&out).unwrap()
+        };
+        let format = serde_json::json!({"type": "json_schema"});
+        let claude = rewrite(
+            &Api::Anthropic,
+            false,
+            serde_json::json!({"model": "m", "output_config": {"format": format}}),
+        );
+        assert_eq!(
+            claude["output_config"],
+            serde_json::json!({"format": format, "effort": "xhigh"}),
+            "merged, not replaced"
+        );
+        let bedrock = rewrite(&Api::Bedrock, false, serde_json::json!({"messages": []}));
+        assert_eq!(bedrock["output_config"]["effort"], "xhigh");
+        let codex = rewrite(
+            &Api::Responses,
+            false,
+            serde_json::json!({"reasoning": {"summary": "auto", "effort": "low"}}),
+        );
+        assert_eq!(
+            codex["reasoning"],
+            serde_json::json!({"summary": "auto", "effort": "xhigh"})
+        );
+        let chat = rewrite(
+            &Api::ChatCompletions,
+            false,
+            serde_json::json!({"model": "m"}),
+        );
+        assert_eq!(chat["reasoning_effort"], "xhigh");
+        let routed = rewrite(
+            &Api::ChatCompletions,
+            true,
+            serde_json::json!({"model": "m", "reasoning_effort": "low"}),
+        );
+        assert_eq!(routed["reasoning"], serde_json::json!({"effort": "xhigh"}));
+        assert_eq!(routed.get("reasoning_effort"), None);
+        let gemini = serde_json::json!({"contents": []});
+        assert_eq!(rewrite(&Api::GeminiNative, false, gemini.clone()), gemini);
+    }
 
     #[test]
     fn paths_stay_plain_and_below_the_base() {

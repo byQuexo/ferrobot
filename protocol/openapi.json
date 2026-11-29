@@ -7983,6 +7983,17 @@
             ],
             "description": "Model id; `null` uses the provider's default model."
           },
+          "thinking": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThinkingLevel",
+                "description": "How hard the model thinks; `null` uses the provider's default."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/AgentStatus"
           },
@@ -9329,6 +9340,17 @@
               "null"
             ],
             "description": "Model id; omitted: the provider's default model."
+          },
+          "thinking": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThinkingLevel",
+                "description": "How hard its model thinks, passed on as the API's effort level (which levels a model\ntakes depends on the model); omitted: the provider's default. Not for Gemini CLI."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tools": {
             "type": [
@@ -12232,6 +12254,17 @@
           }
         }
       },
+      "ThinkingLevel": {
+        "type": "string",
+        "description": "How hard a model thinks: the API's own effort level, passed on as it is. Which levels a\nmodel takes depends on the model; unset uses the provider's default.",
+        "enum": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
       "ToolGroup": {
         "type": "string",
         "description": "A group of tools an agent can have on or off. Shell, Files and Web are the model's built-in\ntools (enforced by the runner); the others are ferrobot's own MCP tools (enforced by the daemon).",
@@ -12761,6 +12794,17 @@
               "null"
             ],
             "description": "New model id; `null` goes back to the provider's default model."
+          },
+          "thinking": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThinkingLevel",
+                "description": "How hard its model thinks; `null` goes back to the provider's default. Applies from the\nnext model call."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pinned": {
             "type": [
@@ -13415,6 +13459,16 @@
             "description": "Models by agent id for its turns in a call, such as a quicker one for spoken replies;\nonly where the request names the model (not Bedrock, Vertex or Gemini).",
             "additionalProperties": {
               "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "call_thinking": {
+            "type": "object",
+            "description": "How hard each agent's call model thinks; unset: the provider's default.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ThinkingLevel"
             },
             "propertyNames": {
               "type": "string"

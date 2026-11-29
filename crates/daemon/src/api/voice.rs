@@ -127,6 +127,7 @@ pub(crate) async fn put_voice(
         stt_model: clean(req.settings.stt_model),
         agent_voices: clean_each(req.settings.agent_voices),
         call_models: clean_each(req.settings.call_models),
+        call_thinking: req.settings.call_thinking,
         call_pause: req.settings.call_pause,
     };
     settings.validate().map_err(ApiError::BadRequest)?;

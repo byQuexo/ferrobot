@@ -35,6 +35,8 @@ pub struct AgentRequest {
     pub tools: Option<Vec<ferrobot_core::ToolGroup>>,
     /// Names of the requester's connectors to give it; `None`: all of them.
     pub connectors: Option<Vec<String>>,
+    /// How hard its model thinks; `None`: the provider's default.
+    pub thinking: Option<ferrobot_core::ThinkingLevel>,
 }
 
 /// An agent's request for a CLI in its computer (`propose_cli` tool).

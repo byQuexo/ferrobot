@@ -991,8 +991,12 @@ async fn start(
     // For measuring on request later; the instructions hold no token.
     let _ = write_private(&dir.join(SYSTEM_FILE), &req.system);
     let measure_args = context_args(config.path(), session_id, model, &extensions);
+    let mut args = turn_args(config.path(), &session, model, &extensions);
+    if let Some(level) = state.thinking(agent).await {
+        args.push(format!("--effort={}", level.as_str()));
+    }
     let mut cmd = claude(state);
-    cmd.args(turn_args(config.path(), &session, model, &extensions))
+    cmd.args(args)
         .current_dir(&dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

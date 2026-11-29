@@ -200,6 +200,7 @@ fn ui_events_validate_against_schema() {
         created_by: Some(AgentId::new()),
         provider_id: Some(uuid::Uuid::nil()),
         model: Some("gpt-test".into()),
+        thinking: Some(ferrobot_core::ThinkingLevel::High),
         status: AgentStatus::Running,
         backend: Some("docker".into()),
         sandbox_id: Some("ferrobot-alice".into()),

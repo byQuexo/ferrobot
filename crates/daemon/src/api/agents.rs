@@ -5,7 +5,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use ferrobot_core::{AgentName, AvatarCharacter, ToolGroup};
+use ferrobot_core::{AgentName, AvatarCharacter, ThinkingLevel, ToolGroup};
 use ferrobot_store::{AgentPatch, Avatar};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -48,6 +48,10 @@ pub(crate) struct CreateAgent {
     /// Model id; omitted: the provider's default model.
     #[serde(default)]
     model: Option<String>,
+    /// How hard its model thinks, passed on as the API's effort level (which levels a model
+    /// takes depends on the model); omitted: the provider's default. Not for Gemini CLI.
+    #[serde(default)]
+    thinking: Option<ThinkingLevel>,
     /// Tool groups the agent may use; omitted: all. Connectors are assigned with
     /// `PUT /v1/agents/{id}/connectors`.
     #[serde(default)]
@@ -90,6 +94,7 @@ pub(crate) async fn create_agent(
             character: req.character,
             provider_id: req.provider_id,
             model: req.model,
+            thinking: req.thinking,
             tools: req.tools,
             connectors: None,
             tags: req.tags,
@@ -142,6 +147,11 @@ pub(crate) struct UpdateAgent {
     #[serde(default, deserialize_with = "explicit")]
     #[schema(value_type = Option<String>)]
     model: Option<Option<String>>,
+    /// How hard its model thinks; `null` goes back to the provider's default. Applies from the
+    /// next model call.
+    #[serde(default, deserialize_with = "explicit")]
+    #[schema(value_type = Option<ThinkingLevel>)]
+    thinking: Option<Option<ThinkingLevel>>,
     /// Pin to the top of the agent list (or unpin).
     pinned: Option<bool>,
     /// Tool groups the agent may use (any; the subset rule binds only agents creating
@@ -195,6 +205,12 @@ pub(crate) async fn update_agent(
     } else {
         (None, None)
     };
+    if req.thinking.is_some() || provider_id.is_some() {
+        let current = state.store.get_agent(id).await?;
+        let thinking = req.thinking.unwrap_or(current.thinking);
+        let provider = provider_id.unwrap_or(current.provider_id);
+        agents::check_thinking(&state, provider, thinking).await?;
+    }
     state
         .store
         .update_agent_profile(
@@ -206,6 +222,7 @@ pub(crate) async fn update_agent(
                 character: req.character,
                 provider_id,
                 model,
+                thinking: req.thinking,
                 pinned: req.pinned,
                 tools: req.tools,
                 tags,

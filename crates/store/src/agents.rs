@@ -31,6 +31,8 @@ pub struct AgentPatch {
     pub provider_id: Option<Option<uuid::Uuid>>,
     /// `Some(None)` goes back to the provider's default model.
     pub model: Option<Option<String>>,
+    /// `Some(None)` goes back to the provider's default thinking.
+    pub thinking: Option<Option<ferrobot_core::ThinkingLevel>>,
     pub pinned: Option<bool>,
     pub tools: Option<Vec<ToolGroup>>,
     /// Validated by the caller; empty removes every tag.
@@ -51,7 +53,7 @@ pub fn hash_token(token: &str) -> String {
 
 const COLUMNS: &str = "id, name, instructions, status, backend, sandbox_id, session_id, created_at, \
                        description, avatar_rev, COALESCE(sandbox_name, name), character, created_by, \
-                       provider_id, model, pinned, tools, tags";
+                       provider_id, model, pinned, tools, tags, thinking";
 
 fn from_row(row: &Row<'_>) -> Result<Agent, StoreError> {
     let id: String = row.get(0)?;
@@ -63,7 +65,10 @@ fn from_row(row: &Row<'_>) -> Result<Agent, StoreError> {
     let provider_id: Option<String> = row.get(13)?;
     let tools: Option<String> = row.get(16)?;
     let tags: Option<String> = row.get(17)?;
+    let thinking: Option<String> = row.get(18)?;
     Ok(Agent {
+        // A level this build does not know (from a newer daemon) falls back to the default.
+        thinking: thinking.and_then(|t| t.parse().ok()),
         tags: tags
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default(),
@@ -149,6 +154,7 @@ impl Store {
             created_by: new.created_by,
             provider_id: None,
             model: None,
+            thinking: None,
             status: AgentStatus::Created,
             backend: None,
             sandbox_id: None,
@@ -421,6 +427,11 @@ impl Store {
         let provider_id = patch.provider_id.flatten().map(|id| id.to_string());
         let set_model = patch.model.is_some();
         let model = patch.model.flatten();
+        let set_thinking = patch.thinking.is_some();
+        let thinking = patch
+            .thinking
+            .flatten()
+            .map(ferrobot_core::ThinkingLevel::as_str);
         let character = patch
             .character
             .flatten()
@@ -452,7 +463,8 @@ impl Store {
                                    model = CASE WHEN ?9 THEN ?10 ELSE model END,
                                    pinned = COALESCE(?11, pinned),
                                    tools = CASE WHEN ?12 THEN ?13 ELSE tools END,
-                                   tags = CASE WHEN ?14 THEN ?15 ELSE tags END
+                                   tags = CASE WHEN ?14 THEN ?15 ELSE tags END,
+                                   thinking = CASE WHEN ?16 THEN ?17 ELSE thinking END
                  WHERE id = ?1",
                 params![
                     id,
@@ -469,7 +481,9 @@ impl Store {
                     set_tools,
                     tools,
                     set_tags,
-                    tags
+                    tags,
+                    set_thinking,
+                    thinking
                 ],
             )?;
             if let (Some(new), Some(old)) = (renamed, old) {

@@ -227,6 +227,9 @@ pub struct Agent {
     pub provider_id: Option<uuid::Uuid>,
     /// Model id; `null` uses the provider's default model.
     pub model: Option<String>,
+    /// How hard the model thinks; `null` uses the provider's default.
+    #[serde(default)]
+    pub thinking: Option<crate::ThinkingLevel>,
     pub status: AgentStatus,
     /// Backend kind that owns the sandbox, e.g. `docker`.
     pub backend: Option<String>,

@@ -1960,6 +1960,7 @@ export interface components {
             provider_id?: string | null;
             /** @description Model id; `null` uses the provider's default model. */
             model?: string | null;
+            thinking?: components["schemas"]["ThinkingLevel"] | null;
             status: components["schemas"]["AgentStatus"];
             /** @description Backend kind that owns the sandbox, e.g. `docker`. */
             backend?: string | null;
@@ -2466,6 +2467,7 @@ export interface components {
             provider_id?: string | null;
             /** @description Model id; omitted: the provider's default model. */
             model?: string | null;
+            thinking?: components["schemas"]["ThinkingLevel"] | null;
             /**
              * @description Tool groups the agent may use; omitted: all. Connectors are assigned with
              *     `PUT /v1/agents/{id}/connectors`.
@@ -3548,6 +3550,12 @@ export interface components {
             notes?: number[];
         };
         /**
+         * @description How hard a model thinks: the API's own effort level, passed on as it is. Which levels a
+         *     model takes depends on the model; unset uses the provider's default.
+         * @enum {string}
+         */
+        ThinkingLevel: "low" | "medium" | "high" | "xhigh" | "max";
+        /**
          * @description A group of tools an agent can have on or off. Shell, Files and Web are the model's built-in
          *     tools (enforced by the runner); the others are ferrobot's own MCP tools (enforced by the daemon).
          * @enum {string}
@@ -3694,6 +3702,7 @@ export interface components {
             provider_id?: string | null;
             /** @description New model id; `null` goes back to the provider's default model. */
             model?: string | null;
+            thinking?: components["schemas"]["ThinkingLevel"] | null;
             /** @description Pin to the top of the agent list (or unpin). */
             pinned?: boolean | null;
             /**
@@ -3934,6 +3943,10 @@ export interface components {
              */
             call_models?: {
                 [key: string]: string;
+            };
+            /** @description How hard each agent's call model thinks; unset: the provider's default. */
+            call_thinking?: {
+                [key: string]: components["schemas"]["ThinkingLevel"];
             };
             /**
              * Format: float

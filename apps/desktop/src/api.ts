@@ -36,6 +36,7 @@ export type QuestionAnswer = Schemas["QuestionAnswer"];
 export type QuestionAnswered = Schemas["QuestionAnswered"];
 export type Provider = Schemas["ProviderView"];
 export type ProviderKind = Schemas["ProviderKind"];
+export type ThinkingLevel = Schemas["ThinkingLevel"];
 export type CreateProvider = Schemas["CreateProvider"];
 export type UpdateProvider = Schemas["UpdateProvider"];
 export type Connector = Schemas["ConnectorView"];

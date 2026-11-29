@@ -2,7 +2,7 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ChevronRight, Dices, ImageUp, RotateCcw, X } from "lucide-preact";
 
-import type { Agent, Connector, Provider, ProviderKind, ToolGroup } from "../api.ts";
+import type { Agent, Connector, Provider, ProviderKind, ThinkingLevel, ToolGroup } from "../api.ts";
 import { useApp } from "../context.ts";
 import {
   BODIES,
@@ -19,7 +19,7 @@ import { toAvatarPng } from "../lib/image.ts";
 import { AGENT_NAME } from "../lib/welcome.ts";
 import { CharacterFace } from "./Character.tsx";
 import { Avatar } from "./Avatar.tsx";
-import { ModelPicker } from "./ModelPicker.tsx";
+import { ModelPicker, ThinkingPicker } from "./ModelPicker.tsx";
 import { KIND_LABELS } from "./ProvidersSettings.tsx";
 import { Button, Dialog, Switch } from "./ui.tsx";
 
@@ -66,6 +66,7 @@ export function AgentDialog(props: {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [providerId, setProviderId] = useState<string | null>(editing?.provider_id ?? null);
   const [model, setModel] = useState(editing?.model ?? "");
+  const [thinking, setThinking] = useState<ThinkingLevel | null>(editing?.thinking ?? null);
   const [connectors, setConnectors] = useState<Connector[]>([]);
   const [given, setGiven] = useState<string[] | null>(editing ? null : []);
   const [picked, setPicked] = useState<string[]>([]);
@@ -95,6 +96,9 @@ export function AgentDialog(props: {
   const groups = TOOL_GROUPS.filter(
     ([g]) => g !== "web" || hasWebTools(chosen?.kind ?? "anthropic"),
   );
+  // Gemini CLI's own API has no field for it.
+  const thinks = chosen?.kind !== "gemini_cli";
+  const level = thinks ? thinking : null;
   const modelChanged =
     !editing ||
     providerId !== (editing.provider_id ?? null) ||
@@ -170,6 +174,7 @@ export function AgentDialog(props: {
               ? { character: same(look, deriveCharacter(editing.id)) ? null : look }
               : {}),
             ...(modelChanged ? { provider_id: providerId, model: model.trim() || null } : {}),
+            ...(level !== (editing.thinking ?? null) ? { thinking: level } : {}),
             tools,
             tags: finalTags,
           })
@@ -180,6 +185,7 @@ export function AgentDialog(props: {
             character: look,
             provider_id: providerId,
             model: model.trim() || null,
+            thinking: level,
             tools,
             tags: finalTags,
           });
@@ -445,6 +451,16 @@ export function AgentDialog(props: {
             </span>
           )}
         </label>
+        {thinks && (
+          <label>
+            Thinking
+            <ThinkingPicker value={thinking} onChange={setThinking} />
+            <span class="hint">
+              How hard the model thinks before it answers. Higher costs more and takes longer; which
+              levels a model takes depends on the model.
+            </span>
+          </label>
+        )}
         <div class="field">
           <button
             type="button"
