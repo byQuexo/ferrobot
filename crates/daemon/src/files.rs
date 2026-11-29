@@ -71,9 +71,12 @@ fn prefix(agent: AgentId) -> Key {
     Key::from(format!("artifacts/{agent}"))
 }
 
-/// Copies a file from the agent's computer into storage and shows it in its
-/// chat. `Err` is a message for the agent.
-pub async fn share(state: &AppState, agent: AgentId, raw: &str) -> Result<SharedFile, String> {
+/// A file on `agent`'s computer, by the name it gave. `Err` is a message for the agent.
+async fn read_own(
+    state: &AppState,
+    agent: AgentId,
+    raw: &str,
+) -> Result<(SandboxPath, Vec<u8>), String> {
     let record = state
         .store
         .get_agent(agent)
@@ -82,17 +85,53 @@ pub async fn share(state: &AppState, agent: AgentId, raw: &str) -> Result<Shared
     let handle = lifecycle::handle_of(&record).ok_or("your computer is not set up")?;
     let path =
         SandboxPath::parse(&resolve(&state.backend.home(), raw)).map_err(|e| e.to_string())?;
-    let bytes = match state.backend.read_file(&handle, &path).await {
-        Ok(b) if b.len() <= MAX_SHARE_BYTES => b,
+    match state.backend.read_file(&handle, &path).await {
+        Ok(b) if b.len() <= MAX_SHARE_BYTES => Ok((path, b)),
         Ok(_) | Err(SandboxError::TooLarge(_)) => {
-            return Err(format!("{path} is larger than {MAX_SHARE_BYTES} bytes"));
+            Err(format!("{path} is larger than {MAX_SHARE_BYTES} bytes"))
         }
-        Err(SandboxError::NotFound(_)) => return Err(format!("there is no file at {path}")),
+        Err(SandboxError::NotFound(_)) => Err(format!("there is no file at {path}")),
         Err(e) => {
             tracing::warn!(%agent, error = %e, "cannot read a shared file");
-            return Err(format!("cannot read {path}"));
+            Err(format!("cannot read {path}"))
         }
-    };
+    }
+}
+
+/// Copies a file from `from`'s computer into the `uploads/` folder of each of `to`; their paths
+/// there, in order. `Err` is a message for the agent.
+pub async fn send(
+    state: &AppState,
+    from: AgentId,
+    to: &[AgentId],
+    raw: &str,
+) -> Result<Vec<String>, String> {
+    let (path, bytes) = read_own(state, from, raw).await?;
+    let mut out = Vec::with_capacity(to.len());
+    for agent in to {
+        match crate::api::files::put_upload(state, *agent, path.file_name(), &bytes).await {
+            Ok(put) => out.push(put),
+            Err(e) => {
+                tracing::warn!(%agent, error = %e, "cannot deliver a file");
+                let name = state.store.get_agent(*agent).await.map(|a| a.name);
+                let who = name.map_or_else(|_| agent.to_string(), |n| n.to_string());
+                return Err(format!("the file could not be put on {who}'s computer"));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Copies a file from the agent's computer into storage and shows it in its chat; with
+/// `replace`, its card stands for the card of the last share from the same path. `Err` is a
+/// message for the agent.
+pub async fn share(
+    state: &AppState,
+    agent: AgentId,
+    raw: &str,
+    replace: bool,
+) -> Result<SharedFile, String> {
+    let (path, bytes) = read_own(state, agent, raw).await?;
     let key = prefix(agent).join(uuid::Uuid::new_v4().to_string());
     let size = bytes.len();
     state
@@ -105,7 +144,16 @@ pub async fn share(state: &AppState, agent: AgentId, raw: &str) -> Result<Shared
             "the file could not be stored".to_owned()
         })?;
     let name = path.file_name().to_owned();
-    let payload = json!({ "name": name, "size": size, "path": path.as_str(), "key": key.as_ref() });
+    let mut payload =
+        json!({ "name": name, "size": size, "path": path.as_str(), "key": key.as_ref() });
+    if replace
+        && let Ok(Some((old, _))) = state
+            .store
+            .latest_file(agent, path.as_str().to_owned())
+            .await
+    {
+        payload["replaces"] = old.into();
+    }
     let event = state
         .store
         .append_event(agent, None, "file".into(), payload)

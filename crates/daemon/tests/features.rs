@@ -4465,7 +4465,11 @@ async fn agents_share_files_that_open_from_storage() {
     let ann = create_id(&d, json!({"name": "ann"})).await;
     let ann_id: AgentId = ann.parse().unwrap();
 
-    let plan = d.state.share_file(ann_id, "plan.md".into()).await.unwrap();
+    let plan = d
+        .state
+        .share_file(ann_id, "plan.md".into(), false)
+        .await
+        .unwrap();
     assert_eq!(plan.name, "plan.md");
     let (status, file) = http(
         &d.ui,
@@ -4479,13 +4483,13 @@ async fn agents_share_files_that_open_from_storage() {
     assert!(file["page_url"].is_null());
     let err = d
         .state
-        .share_file(ann_id, "missing.md".into())
+        .share_file(ann_id, "missing.md".into(), false)
         .await
         .unwrap_err();
     assert!(err.contains("no file"), "{err}");
     let err = d
         .state
-        .share_file(ann_id, "../etc/passwd".into())
+        .share_file(ann_id, "../etc/passwd".into(), false)
         .await
         .unwrap_err();
     assert!(err.contains("not allowed"), "{err}");
@@ -4493,7 +4497,7 @@ async fn agents_share_files_that_open_from_storage() {
     // An .html file opens as a sandboxed page, without the operator token.
     let page = d
         .state
-        .share_file(ann_id, "~/out/report.html".into())
+        .share_file(ann_id, "~/out/report.html".into(), false)
         .await
         .unwrap();
     let (_, file) = http(
@@ -4545,7 +4549,11 @@ async fn agents_share_files_that_open_from_storage() {
 
     // A file event pointing outside the agent's own files is never served.
     let bob: AgentId = create_id(&d, json!({"name": "bob"})).await.parse().unwrap();
-    let bob_file = d.state.share_file(bob, "secret.md".into()).await.unwrap();
+    let bob_file = d
+        .state
+        .share_file(bob, "secret.md".into(), false)
+        .await
+        .unwrap();
     let bob_key = d
         .state
         .store
@@ -4616,7 +4624,11 @@ async fn agents_share_files_that_open_from_storage() {
     );
 
     // A .pdf name alone is not enough to open inline: the content must be a PDF.
-    let fake = d.state.share_file(ann_id, "fake.pdf".into()).await.unwrap();
+    let fake = d
+        .state
+        .share_file(ann_id, "fake.pdf".into(), false)
+        .await
+        .unwrap();
     let (_, f) = http(
         &d.ui,
         "GET",
@@ -8707,6 +8719,92 @@ async fn groups_talk_by_room_rules_and_a_call_to_one_lands_in_it() {
     );
     assert_eq!(http(&d.ui, "GET", "/v1/groups", None).await.1, json!([]));
     assert_eq!(room_mail(&d, cy).await, 0, "its turns went with it");
+}
+
+#[tokio::test]
+async fn agents_send_files_to_teammates_and_refresh_files_they_shared() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ann = create_id(&d, json!({"name": "ann"})).await;
+    let bob = create_id(&d, json!({"name": "bob"})).await;
+    let cy = create_id(&d, json!({"name": "cy"})).await;
+    let as_ann = mcp_as(&d, backend.token("ann")).await;
+    let delivered = || {
+        backend
+            .written
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(p, _)| p.contains("/uploads/"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    let sent = call(
+        &as_ann,
+        "send_file",
+        json!({"to": "@bob", "path": "maildash/build.py"}),
+    )
+    .await;
+    assert_eq!(
+        sent["sent"],
+        json!([{"agent": "bob", "path": "uploads/build.py"}])
+    );
+    let size = "content of /home/node/workspace/maildash/build.py".len();
+    assert_eq!(
+        delivered(),
+        [("/home/node/workspace/uploads/build.py".to_owned(), size)]
+    );
+    let told = mail(&d, &bob).await;
+    assert!(
+        told.iter().any(|m| m["body"]
+            .as_str()
+            .unwrap()
+            .contains("it is at uploads/build.py in your workspace")),
+        "{told:?}"
+    );
+    let checked = backend.execs.lock().unwrap().clone();
+    assert!(
+        checked
+            .iter()
+            .any(|(_, line)| line.contains("[ ! -L workspace/uploads ]")),
+        "a linked uploads folder is refused: {checked:?}"
+    );
+
+    // A group chat's other members each get their own copy.
+    let group = json!({"name": "mail-team", "members": [ann, bob, cy]});
+    assert_eq!(http(&d.ui, "POST", "/v1/groups", Some(group)).await.0, 201);
+    let sent = call(
+        &as_ann,
+        "send_file",
+        json!({"to": "mail-team", "path": "~/notes.md"}),
+    )
+    .await;
+    let to: Vec<&str> = sent["sent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["agent"].as_str().unwrap())
+        .collect();
+    assert_eq!(to, ["bob", "cy"]);
+
+    // A refreshed file's card stands for the one before it.
+    let first = call(&as_ann, "share_file", json!({"path": "dash.html"})).await;
+    let second = call(
+        &as_ann,
+        "share_file",
+        json!({"path": "dash.html", "replace": true}),
+    )
+    .await;
+    let files: Vec<Value> = events(&d, &ann)
+        .await
+        .into_iter()
+        .filter(|e| e["kind"] == "file")
+        .collect();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["payload"].get("replaces"), None);
+    assert_eq!(files[1]["id"], second["file_id"]);
+    assert_eq!(files[1]["payload"]["replaces"], first["file_id"]);
 }
 
 #[tokio::test]

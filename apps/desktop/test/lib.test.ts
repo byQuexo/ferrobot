@@ -539,6 +539,19 @@ describe("buildTimeline", () => {
     assert.equal(sharedFiles(events).get("plan.md"), 2, "the latest version wins");
   });
 
+  it("shows only the newest card of a file shared again in its place", () => {
+    const events = [
+      ev(1, "file", { name: "dash.html", size: 10 }, "2026-01-01T08:05:00Z", "t1"),
+      ev(2, "file", { name: "dash.html", size: 20, replaces: 1 }, "2026-01-02T08:05:00Z", "t2"),
+      ev(3, "file", { name: "dash.html", size: 30, replaces: 2 }, "2026-01-03T08:05:00Z", "t3"),
+    ];
+    const items = buildTimeline(ME, [], events, new Map(), names);
+    assert.deepEqual(
+      items.flatMap((i) => (i.type === "file" ? [i.id] : [])),
+      [3],
+    );
+  });
+
   it("shows one notice when sleep deepens", () => {
     const items = buildTimeline(
       ME,

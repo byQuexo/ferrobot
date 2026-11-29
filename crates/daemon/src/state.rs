@@ -681,9 +681,20 @@ impl ferrobot_mcp::MailboxNotifier for AppState {
         &self,
         agent: AgentId,
         path: String,
+        replace: bool,
     ) -> ferrobot_mcp::BoxFuture<Result<ferrobot_mcp::SharedFile, String>> {
         let state = self.clone();
-        Box::pin(async move { crate::files::share(&state, agent, &path).await })
+        Box::pin(async move { crate::files::share(&state, agent, &path, replace).await })
+    }
+
+    fn send_file(
+        &self,
+        from: AgentId,
+        to: Vec<AgentId>,
+        path: String,
+    ) -> ferrobot_mcp::BoxFuture<Result<Vec<String>, String>> {
+        let state = self.clone();
+        Box::pin(async move { crate::files::send(&state, from, &to, &path).await })
     }
 
     fn connector_tools(&self, agent: AgentId) -> ferrobot_mcp::BoxFuture<Vec<rmcp::model::Tool>> {

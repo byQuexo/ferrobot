@@ -212,8 +212,11 @@ export function buildTimeline(
   const notes = new Set<number>();
   // A task's message shows its goal without the instructions; its continuations stay hidden.
   const goals = new Map<number, string>();
+  // A file shared again with `replace` shows only its newest card.
+  const replaced = new Set<number>();
   for (const e of events) {
     const p = e.payload as Payload;
+    if (e.kind === "file" && typeof p["replaces"] === "number") replaced.add(p["replaces"]);
     if (e.kind === "question_answered") {
       const a = e.payload as unknown as QuestionAnswered;
       answers.set(a.question, a);
@@ -371,6 +374,7 @@ export function buildTimeline(
         break;
       }
       case "file":
+        if (replaced.has(e.id)) break;
         push({
           type: "file",
           key,

@@ -177,9 +177,24 @@ pub trait MailboxNotifier: Send + Sync + 'static {
     }
     /// Copies a file from the agent's computer into storage and shows it in
     /// its chat. `Err` carries a message for the agent.
-    fn share_file(&self, agent: AgentId, path: String) -> BoxFuture<Result<SharedFile, String>> {
-        let _ = (agent, path);
+    fn share_file(
+        &self,
+        agent: AgentId,
+        path: String,
+        replace: bool,
+    ) -> BoxFuture<Result<SharedFile, String>> {
+        let _ = (agent, path, replace);
         Box::pin(async { Err("sharing files is not supported here".to_owned()) })
+    }
+    /// Copies a file from `from`'s computer into each of `to`'s `uploads/`; their paths there.
+    fn send_file(
+        &self,
+        from: AgentId,
+        to: Vec<AgentId>,
+        path: String,
+    ) -> BoxFuture<Result<Vec<String>, String>> {
+        let _ = (from, to, path);
+        Box::pin(async { Err("sending files is not supported here".to_owned()) })
     }
     /// Calls a connector tool as `agent`. `Err` carries a message for the agent.
     fn call_connector_tool(

@@ -410,6 +410,32 @@ pub struct ShareFileArgs {
     /// The file on your computer: relative to your workspace (`plan.md`),
     /// below your home (`~/out/report.html`) or absolute.
     pub path: String,
+    /// A new version of a file you shared before from the same path, e.g. a dashboard you
+    /// refresh: its card replaces the old one instead of adding another.
+    #[serde(default)]
+    pub replace: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SendFileArgs {
+    /// A teammate (id or `@name`), or the name of a group chat you are in: every other member
+    /// gets it.
+    pub to: String,
+    /// The file on your computer: relative to your workspace (`build.py`), below your home
+    /// (`~/out/report.pdf`) or absolute. Up to 32 MB; for a folder, send a .zip.
+    pub path: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SendFileResult {
+    /// Who got it and where, relative to their workspace (e.g. `uploads/build.py`).
+    pub sent: Vec<SentFile>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SentFile {
+    pub agent: String,
+    pub path: String,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -809,6 +835,26 @@ impl FerrobotTools {
         .map_err(store_err)
     }
 
+    /// Who gets a file sent to `to`: another agent, or the other members of a group `me` is in.
+    async fn file_recipients(&self, me: AgentId, to: &str) -> Result<Vec<Agent>, ErrorData> {
+        let store = &self.state.store;
+        let groups = store.groups().await.map_err(store_err)?;
+        let group = groups.into_iter().find(|g| {
+            g.name.as_deref() == Some(to.trim().trim_start_matches('#')) && g.members.contains(&me)
+        });
+        let Some(group) = group else {
+            return Ok(vec![self.recipient(me, to).await?]);
+        };
+        let mut out = Vec::new();
+        for id in group.members.into_iter().filter(|id| *id != me) {
+            out.push(store.get_agent(id).await.map_err(store_err)?);
+        }
+        if out.is_empty() {
+            return Err(invalid("nobody else is in that group"));
+        }
+        Ok(out)
+    }
+
     /// Another agent, by id or current name.
     async fn recipient(&self, me: AgentId, to: &str) -> Result<Agent, ErrorData> {
         let recipient = self.agent(to).await?;
@@ -970,6 +1016,39 @@ impl FerrobotTools {
             queued_for: recipient.name.to_string(),
             agent_id: recipient.id.to_string(),
         }))
+    }
+
+    #[tool(
+        description = "Send a file from your computer to a teammate, or to every other member of \
+        a group chat you are in: it is copied into their workspace folder uploads/ (never over a \
+        file there) and they get a message from you with its path. Up to 32 MB; for several \
+        files or a folder, send a .zip. Each copy is theirs: later changes on either side stay \
+        apart. To show your operator a file, use share_file."
+    )]
+    async fn send_file(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<SendFileArgs>,
+    ) -> ToolResult<SendFileResult> {
+        let me = caller(&parts)?.0.id;
+        let to = self.file_recipients(me, &args.to).await?;
+        let paths = self
+            .state
+            .notifier
+            .send_file(me, to.iter().map(|a| a.id).collect(), args.path)
+            .await
+            .map_err(invalid)?;
+        let mut sent = Vec::with_capacity(to.len());
+        for (agent, path) in to.into_iter().zip(paths) {
+            let body =
+                format!("I sent you a file: it is at {path} in your workspace (your own copy).");
+            self.enqueue(me, agent.id, &body, None, None, false).await?;
+            sent.push(SentFile {
+                agent: agent.name.to_string(),
+                path,
+            });
+        }
+        Ok(Json(SendFileResult { sent }))
     }
 
     #[tool(
@@ -1435,7 +1514,7 @@ impl FerrobotTools {
         let shared = self
             .state
             .notifier
-            .share_file(me, args.path)
+            .share_file(me, args.path, args.replace)
             .await
             .map_err(invalid)?;
         Ok(Json(ShareFileResult {
@@ -1813,7 +1892,7 @@ fn context_caller(context: &RequestContext<RoleServer>) -> Option<&Agent> {
 pub(crate) fn group_of(tool: &str) -> Option<ToolGroup> {
     Some(match tool {
         "list_agents" | "send_message" | "read_mailbox" | "assign_task" | "list_tasks"
-        | "call_agents" | "decide_approval" => ToolGroup::Team,
+        | "call_agents" | "decide_approval" | "send_file" => ToolGroup::Team,
         "remember" | "recall" | "forget" => ToolGroup::Memory,
         "ask_user" | "share_file" | "invite_to_call" | "hang_up" | "list_guides" | "read_guide"
         | "react" | "send_to_discord" | "finish_task" | "add_command" => ToolGroup::Operator,

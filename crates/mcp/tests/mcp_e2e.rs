@@ -128,6 +128,7 @@ async fn tools_act_as_the_authenticated_agent() {
             "read_mailbox",
             "recall",
             "remember",
+            "send_file",
             "send_message",
             "set_agent_tools",
             "share_file",
