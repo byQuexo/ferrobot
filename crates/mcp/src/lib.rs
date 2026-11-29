@@ -71,13 +71,27 @@ pub struct RoutineRequest {
     pub replaces: Option<i64>,
 }
 
-/// An agent's slash command for the operator (`add_command` tool).
+/// An agent's slash command for the operator (`add_command` tool), or a change to one
+/// (`update_command`).
 #[derive(Debug, Clone)]
 pub struct CommandRequest {
     pub name: String,
     pub description: String,
     pub prompt: String,
     pub as_task: bool,
+    /// The command this changes, by name; `None`: a new one.
+    pub replaces: Option<String>,
+}
+
+/// One of the operator's slash commands, as agents see it (`list_commands` tool).
+#[derive(Debug, Clone)]
+pub struct CommandSummary {
+    pub name: String,
+    pub description: String,
+    pub prompt: String,
+    pub as_task: bool,
+    /// The agent that offered it; `None`: the operator's own.
+    pub added_by: Option<AgentId>,
 }
 
 /// How a [`RoutineRequest`] ended for now.
@@ -265,6 +279,16 @@ pub trait MailboxNotifier: Send + Sync + 'static {
         request: CommandRequest,
     ) -> BoxFuture<Result<i64, String>> {
         let _ = (requester, request);
+        Box::pin(async { Err("commands are not supported here".to_owned()) })
+    }
+    /// The operator's slash commands.
+    fn commands(&self) -> BoxFuture<Result<Vec<CommandSummary>, String>> {
+        Box::pin(async { Err("commands are not supported here".to_owned()) })
+    }
+    /// Deletes slash command `name` if `requester` offered it; `Err` carries a message for the
+    /// agent.
+    fn delete_command(&self, requester: AgentId, name: String) -> BoxFuture<Result<(), String>> {
+        let _ = (requester, name);
         Box::pin(async { Err("commands are not supported here".to_owned()) })
     }
     /// Changes the tools of an agent `requester` created: at once when that narrows them,

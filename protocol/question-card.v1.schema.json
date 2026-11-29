@@ -144,7 +144,7 @@
           "type": "object"
         },
         {
-          "description": "An agent offers the operator a slash command (`add_command` tool). Its prompt is later\nsent in the operator's name, so Auto mode never skips this card.",
+          "description": "An agent offers the operator a slash command (`add_command` tool), or a change to one\n(`update_command`). Its prompt is later sent in the operator's name, so Auto mode never\nskips this card.",
           "properties": {
             "as_task": {
               "type": "boolean"
@@ -163,6 +163,13 @@
             },
             "prompt": {
               "type": "string"
+            },
+            "replaces": {
+              "description": "The command it changes, by name; `null`: a new one.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "requester": {
               "$ref": "#/$defs/AgentId"

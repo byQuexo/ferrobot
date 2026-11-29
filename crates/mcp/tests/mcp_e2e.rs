@@ -103,6 +103,16 @@ async fn tools_act_as_the_authenticated_agent() {
 
     let alice = client(&url, "tok-a").await;
     let tools = alice.list_all_tools().await.unwrap();
+    // `react` takes a chat message or a group line: only the emoji is required.
+    let react = tools.iter().find(|t| t.name == "react").unwrap();
+    let schema = serde_json::Value::Object((*react.input_schema).clone());
+    assert_eq!(schema["required"], json!(["emoji"]), "{schema}");
+    for field in ["message_id", "line_id", "emoji"] {
+        assert!(
+            schema["properties"].get(field).is_some(),
+            "{field}: {schema}"
+        );
+    }
     let mut names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
     names.sort();
     assert_eq!(
@@ -114,16 +124,19 @@ async fn tools_act_as_the_authenticated_agent() {
             "assign_task",
             "create_agent",
             "create_routine",
+            "delete_command",
             "delete_routine",
             "forget",
             "hang_up",
             "invite_to_call",
             "list_agents",
+            "list_commands",
             "list_guides",
             "list_routines",
             "list_tasks",
             "propose_cli",
             "react",
+            "read_group",
             "read_guide",
             "read_mailbox",
             "recall",
@@ -132,6 +145,7 @@ async fn tools_act_as_the_authenticated_agent() {
             "send_message",
             "set_agent_tools",
             "share_file",
+            "update_command",
             "update_routine"
         ]
     );
@@ -151,6 +165,12 @@ async fn tools_act_as_the_authenticated_agent() {
             a["is_you"] == true,
             "only one's own instructions: {a}"
         );
+        // Everyone's tools and connectors, so an agent can tell who can do what.
+        assert!(
+            a["tools"].as_array().unwrap().contains(&json!("team")),
+            "{a}"
+        );
+        assert_eq!(a["connectors"], json!([]), "{a}");
     }
 
     let sent = call(

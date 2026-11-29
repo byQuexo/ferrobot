@@ -551,6 +551,21 @@ const REACTIONS = ["👍", "❤️", "😂", "🎉", "🤔", "👎"];
 /** Your emoji on an agent's message; the agent hears of it and may act on it. */
 function ReactButton(props: { agent: string; event: number; current: string | null }): JSX.Element {
   const { client, run } = useApp();
+  return (
+    <ReactPicker
+      current={props.current}
+      onPick={(emoji) => {
+        void run(() => client.react(props.agent, props.event, emoji));
+      }}
+    />
+  );
+}
+
+/** The smiley that opens the emoji picker for your reaction; also on group lines. */
+export function ReactPicker(props: {
+  current: string | null;
+  onPick: (emoji: string) => void;
+}): JSX.Element {
   const [open, setOpen] = useState(false);
   return (
     <span
@@ -584,7 +599,7 @@ function ReactButton(props: { agent: string; event: number; current: string | nu
               aria-checked={props.current === emoji}
               onClick={() => {
                 setOpen(false);
-                void run(() => client.react(props.agent, props.event, emoji));
+                props.onPick(emoji);
               }}
             >
               {emoji}

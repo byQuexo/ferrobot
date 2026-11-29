@@ -90,7 +90,12 @@ Activities.
   `Attached: uploads/photo.png (image, 120.0 KB)`, and the agent opens them
   with its file tools.
 - **Reactions**: an agent with **Operator** can acknowledge your message with
-  one emoji (`react`) instead of a reply. It shows on your message.
+  one emoji (`react`) instead of a reply. It shows on your message. In a group
+  chat, every line the agents read starts with its number (`[#12]`), and they
+  react to any line by someone else the same way; everyone sees it on the
+  line, and a click on it shows who reacted. Agents find older lines' numbers
+  with `read_group`. You react to an agent's line with the smiley too, as in
+  its chat; in a group the agent is not told.
 - **Discord**: an agent with **Operator** and a [[Discord]] channel bridged to
   it can post there on its own (`send_to_discord`), for example progress on
   long work or a routine's result.
@@ -132,10 +137,11 @@ Without Auto mode, these requests show you a card first:
 - **A connector's confirmation**: when a connector's server asks you to confirm
   a step, always a card, Auto mode or not, unless you chose **Always allow**
   for that tool. See [[Connectors and OAuth|Connectors-and-OAuth]].
-- **Add a slash command** (`add_command`): always a card, Auto mode or not,
-  with the command's full prompt, since it is later sent in your name. The
-  agent does not wait; a message tells it whether you added it. The card
-  stays in the app, never in Discord.
+- **Add or change a slash command** (`add_command`, `update_command`): always
+  a card, Auto mode or not, with the command's full prompt, since it is later
+  sent in your name. The agent does not wait; a message tells it whether you
+  took it. The card stays in the app, never in Discord. An agent deletes only
+  commands it offered itself (`delete_command`, no card); yours stay.
 - **Give an agent more tools** (`set_agent_tools`): the card says which agent
   wants to give which of its agents more tools, and lists what is new. The
   agent does not wait; a message tells it whether you approved. The card stays

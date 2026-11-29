@@ -153,7 +153,8 @@ proxy, and no Claude sign-in in the app.
   plugins you set for ferrobot, below). It reaches the agent's
   computer only through ferrobot's MCP tools `bash`, `read_file` and
   `write_file`, which run inside the sandbox, next to the usual ferrobot
-  tools. The runner's check for destructive shell commands does not apply on
+  tools. `read_file` shows a PNG, JPEG, GIF or WebP file (up to 3.75 MB) to
+  the model as an image. The runner's check for destructive shell commands does not apply on
   this path; the sandbox still contains them. `claude` itself would attach a
   file named as `@path` and run a leading `/command` on the host, so the
   daemon puts a space after such an `@` and refuses a prompt starting with

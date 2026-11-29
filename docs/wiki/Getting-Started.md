@@ -104,7 +104,8 @@ that is no command goes out as you typed it.
 Agents with the Operator tools offer to turn a request you repeat into a
 command, and add one with `add_command` when you agree. You always get a card
 with the full prompt first, Auto mode or not, since the command speaks in your
-name; Settings → Commands shows which agent added it.
+name; Settings → Commands shows which agent added it. They can also suggest a
+change to a command (`update_command`, a card too) and remove one they added.
 
 ### Pins
 

@@ -633,6 +633,30 @@ impl ferrobot_mcp::MailboxNotifier for AppState {
         })
     }
 
+    fn commands(
+        &self,
+    ) -> ferrobot_mcp::BoxFuture<Result<Vec<ferrobot_mcp::CommandSummary>, String>> {
+        let state = self.clone();
+        Box::pin(async move {
+            crate::api::commands::summaries(&state)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn delete_command(
+        &self,
+        requester: AgentId,
+        name: String,
+    ) -> ferrobot_mcp::BoxFuture<Result<(), String>> {
+        let state = self.clone();
+        Box::pin(async move {
+            crate::api::commands::delete_own(&state, requester, &name)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
     fn has_goal(&self, agent: AgentId) -> ferrobot_mcp::BoxFuture<bool> {
         let state = self.clone();
         Box::pin(async move { crate::goal::get(&state, agent).await.is_some() })

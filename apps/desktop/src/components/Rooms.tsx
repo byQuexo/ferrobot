@@ -4,11 +4,11 @@ import { Pencil, Phone, PhoneOff, X } from "lucide-preact";
 
 import type { Room, RoomTranscript, VoiceView } from "../api.ts";
 import { useApp } from "../context.ts";
-import { roomTitle } from "../lib/call.ts";
+import { byLine, roomTitle } from "../lib/call.ts";
 import { characterOf } from "../lib/character.ts";
 import { clockTime, relativeTime } from "../lib/format.ts";
 import { Avatar } from "./Avatar.tsx";
-import { Composer } from "./Chat.tsx";
+import { Composer, ReactPicker } from "./Chat.tsx";
 import { GroupDialog } from "./Groups.tsx";
 import { RichText } from "./RichText.tsx";
 import { Button, IconButton } from "./ui.tsx";
@@ -89,7 +89,10 @@ export function RoomView(props: { id: number; onClose: () => void }): JSX.Elemen
     return listen((e) => {
       if (
         (e.type === "room_line" && e.line.room_id === props.id) ||
-        (e.type === "room" && e.room.id === props.id)
+        (e.type === "room" && e.room.id === props.id) ||
+        (e.type === "event" &&
+          (e.event.kind === "line_reaction" || e.event.kind === "user_line_reaction") &&
+          (e.event.payload as { room_id?: unknown }).room_id === props.id)
       )
         load();
       if (e.type === "room_deleted" && e.room_id === props.id) props.onClose();
@@ -102,6 +105,13 @@ export function RoomView(props: { id: number; onClose: () => void }): JSX.Elemen
   }, [room?.lines.length, speaking]);
 
   if (!room) return <section class="chat chat-none" aria-busy="true" />;
+  // Everyone's reactions, yours included, make one badge per line.
+  const reactions = byLine(room.reactions.map((r) => ({ ...r, agent: r.agent ?? null })));
+  const yours = new Map(room.reactions.flatMap((r) => (r.agent ? [] : [[r.line_id, r.emoji]])));
+  const reacted = (id: number): JSX.Element | null => {
+    const list = reactions.get(id);
+    return list ? <LineReactions byEmoji={list} /> : null;
+  };
   const group = room.name ?? null;
   const present = room.members.filter((id) => agents.has(id));
   const title = group ?? roomTitle(room.members, nameOf);
@@ -183,6 +193,7 @@ export function RoomView(props: { id: number; onClose: () => void }): JSX.Elemen
                 <div class="bubble bubble-user">
                   <RichText text={l.body} />
                   <span class="meta">You · {clockTime(l.created_at)}</span>
+                  {reacted(l.id)}
                 </div>
               </div>
             );
@@ -207,7 +218,20 @@ export function RoomView(props: { id: number; onClose: () => void }): JSX.Elemen
                   {from?.name ?? "agent"}
                 </span>
                 <RichText text={l.body} />
-                <span class="meta">{clockTime(l.created_at)}</span>
+                <span class="meta msg-foot">
+                  {clockTime(l.created_at)}
+                  {group !== null && (
+                    <>
+                      <ReactPicker
+                        current={yours.get(l.id) ?? null}
+                        onPick={(emoji) => {
+                          void run(() => client.reactToLine(props.id, l.id, emoji));
+                        }}
+                      />
+                    </>
+                  )}
+                </span>
+                {reacted(l.id)}
               </div>
             </div>
           );
@@ -276,5 +300,55 @@ export function AgentCallNotice(props: {
         <X size={16} />
       </IconButton>
     </div>
+  );
+}
+
+/** A group line's reactions: the same badge as an agent's reaction in its chat, with how many
+ * there are; a click lists who reacted with what. */
+function LineReactions(props: { byEmoji: Map<string, (string | null)[]> }): JSX.Element {
+  const { agents, nameOf } = useApp();
+  const [open, setOpen] = useState(false);
+  const all = [...props.byEmoji].flatMap(([emoji, by]) => by.map((agent) => ({ emoji, agent })));
+  const label = all.length === 1 ? "1 reaction" : `${String(all.length)} reactions`;
+  return (
+    <span
+      class="reaction"
+      onFocusOut={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        class="reaction-btn"
+        aria-label={`${label}, show who reacted`}
+        title="Who reacted"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        {[...props.byEmoji.keys()].map((emoji) => (
+          <span key={emoji}>{emoji}</span>
+        ))}
+        {all.length > 1 && <span class="count">{all.length}</span>}
+      </button>
+      {open && (
+        <span class="reaction-who" role="list" aria-label={label}>
+          {all.map(({ emoji, agent }) => {
+            const who = agent === null ? undefined : agents.get(agent);
+            return (
+              <span key={`${emoji}-${agent ?? "you"}`} class="reaction-who-row" role="listitem">
+                {who ? <Avatar agent={who} size={20} /> : <span class="reaction-who-none" />}
+                <span class="grow">{agent === null ? "You" : (nameOf(agent) ?? "an agent")}</span>
+                <span>{emoji}</span>
+              </span>
+            );
+          })}
+        </span>
+      )}
+    </span>
   );
 }

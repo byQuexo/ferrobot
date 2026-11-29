@@ -28,7 +28,7 @@ pub use error::StoreError;
 pub use events::StoredEvent;
 pub use mailbox::AgentPair;
 pub use memory::MemoryEntry;
-pub use rooms::{Room, RoomLine};
+pub use rooms::{LINE_REACTION, LineReaction, Room, RoomLine, USER_LINE_REACTION};
 pub use routines::{NewRoutine, Routine, RoutineRun, RunTrigger};
 pub use snapshots::SnapshotRecord;
 pub use tasks::Task;

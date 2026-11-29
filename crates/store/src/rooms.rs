@@ -45,6 +45,25 @@ pub struct RoomLine {
     pub created_at: OffsetDateTime,
 }
 
+/// The event kind of a member's reaction to a group line (`react` with `line_id`); its payload
+/// is `{"room_id", "line_id", "emoji"}`.
+pub const LINE_REACTION: &str = "line_reaction";
+/// The event kind of the operator's reaction to an agent's group line, kept with that agent;
+/// the same payload.
+pub const USER_LINE_REACTION: &str = "user_line_reaction";
+
+/// An emoji on a group line; a newer one by the same agent (or the operator) on the same line
+/// replaces the one before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct LineReaction {
+    pub line_id: i64,
+    /// The agent that reacted; `null`: the operator.
+    #[cfg_attr(feature = "schema", schema(value_type = Option<String>, format = Uuid))]
+    pub agent: Option<AgentId>,
+    pub emoji: String,
+}
+
 fn room(c: &Connection, id: i64) -> Result<Room, StoreError> {
     let row = c
         .query_row(
@@ -317,6 +336,61 @@ impl Store {
         })
         .await
     }
+
+    /// One line of any room.
+    pub async fn room_line(&self, id: i64) -> Result<RoomLine, StoreError> {
+        self.with(move |c| {
+            c.query_row(
+                "SELECT id, room_id, speaker, body, created_at, invited FROM room_lines
+                 WHERE id = ?1",
+                [id],
+                |r| Ok(line(r)),
+            )
+            .optional()?
+            .unwrap_or_else(|| Err(StoreError::not_found("room line", id)))
+        })
+        .await
+    }
+
+    /// The reactions to room `id`'s lines, the newest of each agent (and of the operator) per
+    /// line, by line.
+    pub async fn line_reactions(&self, id: i64) -> Result<Vec<LineReaction>, StoreError> {
+        self.with(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT kind, agent_id, json_extract(payload, '$.line_id'),
+                        json_extract(payload, '$.emoji')
+                 FROM events WHERE kind IN (?1, ?2) AND json_extract(payload, '$.room_id') = ?3
+                 ORDER BY id",
+            )?;
+            let rows = stmt.query_map(params![LINE_REACTION, USER_LINE_REACTION, id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
+            let mut out: Vec<LineReaction> = Vec::new();
+            for row in rows {
+                let (kind, agent, line_id, emoji) = row?;
+                // The operator's is kept with the agent whose line it is.
+                let agent: Option<AgentId> = if kind == USER_LINE_REACTION {
+                    None
+                } else {
+                    Some(agent.parse()?)
+                };
+                out.retain(|r| !(r.agent == agent && r.line_id == line_id));
+                out.push(LineReaction {
+                    line_id,
+                    agent,
+                    emoji,
+                });
+            }
+            out.sort_by_key(|r| r.line_id);
+            Ok(out)
+        })
+        .await
+    }
 }
 
 #[cfg(test)]
@@ -414,6 +488,65 @@ mod tests {
             store.room(r.id + 1).await,
             Err(StoreError::NotFound { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn a_line_keeps_each_agents_newest_reaction() {
+        let store = Store::open_in_memory().unwrap();
+        let mut ids = Vec::new();
+        for n in ["ann", "bob"] {
+            let a = store
+                .create_agent(NewAgent {
+                    created_by: None,
+                    name: AgentName::parse(n).unwrap(),
+                    description: String::new(),
+                    instructions: String::new(),
+                })
+                .await
+                .unwrap();
+            ids.push(a.id);
+        }
+        let [ann, bob] = ids[..] else { unreachable!() };
+        let g = store
+            .create_group("team".into(), vec![ann, bob])
+            .await
+            .unwrap();
+        let other = store.create_group("other".into(), vec![ann]).await.unwrap();
+        let hi = store
+            .add_room_line(g.id, Sender::User, "hi".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(store.room_line(hi.id).await.unwrap(), hi);
+        assert!(store.room_line(hi.id + 100).await.is_err());
+        let react = |agent, room: i64, emoji: &str| {
+            let payload = serde_json::json!({ "room_id": room, "line_id": hi.id, "emoji": emoji });
+            store.append_event(agent, None, LINE_REACTION.into(), payload)
+        };
+        react(ann, g.id, "👍").await.unwrap();
+        react(bob, g.id, "🎉").await.unwrap();
+        react(ann, g.id, "❤️").await.unwrap();
+        react(ann, other.id, "👎").await.unwrap();
+        let mine = serde_json::json!({ "room_id": g.id, "line_id": hi.id, "emoji": "👀" });
+        store
+            .append_event(bob, None, USER_LINE_REACTION.into(), mine)
+            .await
+            .unwrap();
+        let got: Vec<_> = store
+            .line_reactions(g.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.line_id, r.agent, r.emoji))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (hi.id, Some(bob), "🎉".to_owned()),
+                (hi.id, Some(ann), "❤️".to_owned()),
+                (hi.id, None, "👀".to_owned())
+            ],
+            "ann's newer one replaced hers; the other group's stays out; the operator's is theirs"
+        );
     }
 
     #[tokio::test]

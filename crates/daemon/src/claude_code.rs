@@ -30,6 +30,8 @@ use crate::limits::{LimitWindow, PlanLimits};
 const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 const BASH_TIMEOUT_S: &str = "120";
 const MAX_READ_CHARS: usize = 100_000;
+/// Largest image `read_file` shows: its base64 stays within the API's 5 MB per image.
+const MAX_IMAGE_BYTES: usize = 3_750_000;
 
 /// Whether the host's `claude` is installed and signed in; never its account details.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -1216,7 +1218,8 @@ const COMPUTER: [(&str, ToolGroup, &str); 3] = [
     (
         "read_file",
         ToolGroup::Files,
-        "Read a text file on your own computer. Relative paths are inside your workspace.",
+        "Read a text file on your own computer, or look at an image (PNG, JPEG, GIF, WebP). \
+         Relative paths are inside your workspace.",
     ),
     (
         "write_file",
@@ -1364,14 +1367,12 @@ async fn run_computer(
             });
         }
         "read_file" => {
+            let file = resolve(path)?;
             let bytes = backend
-                .read_file(&handle, &resolve(path)?)
+                .read_file(&handle, &file)
                 .await
                 .map_err(|e| e.to_string())?;
-            String::from_utf8_lossy(&bytes)
-                .chars()
-                .take(MAX_READ_CHARS)
-                .collect()
+            return Ok(CallToolResult::success(file_content(file.as_str(), &bytes)));
         }
         _ => {
             let file = resolve(path)?;
@@ -1392,9 +1393,73 @@ async fn run_computer(
     Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
 
+/// The media type of an image the model can look at, read from its first bytes.
+fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// What `read_file` returns for `bytes` read from `path`: an image the model sees, or text.
+fn file_content(path: &str, bytes: &[u8]) -> Vec<ContentBlock> {
+    use base64::Engine as _;
+    let Some(mime) = image_type(bytes) else {
+        let text: String = String::from_utf8_lossy(bytes)
+            .chars()
+            .take(MAX_READ_CHARS)
+            .collect();
+        return vec![ContentBlock::text(text)];
+    };
+    let about = format!("{path}: {mime}, {} bytes", bytes.len());
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return vec![ContentBlock::text(format!(
+            "{about}: too large to show (at most {MAX_IMAGE_BYTES} bytes); make a smaller copy \
+             and read that"
+        ))];
+    }
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    vec![ContentBlock::text(about), ContentBlock::image(data, mime)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_file_shows_images_and_reads_everything_else_as_text() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        let blocks = file_content("/home/agent/workspace/a.png", png);
+        let json = serde_json::to_value(&blocks).unwrap();
+        assert_eq!(
+            json[0]["text"],
+            "/home/agent/workspace/a.png: image/png, 16 bytes"
+        );
+        assert_eq!(json[1]["type"], "image");
+        assert_eq!(json[1]["mimeType"], "image/png");
+        assert_eq!(json[1]["data"], "iVBORw0KGgoAAAANSUhEUg==");
+        for (bytes, mime) in [
+            (&b"\xff\xd8\xff\xe0"[..], "image/jpeg"),
+            (b"GIF89a..", "image/gif"),
+            (b"RIFF\0\0\0\0WEBPVP8 ", "image/webp"),
+        ] {
+            assert_eq!(image_type(bytes), Some(mime));
+        }
+        assert_eq!(image_type(b"RIFF\0\0\0\0WAVE"), None);
+        let text = serde_json::to_value(file_content("n.md", "# hi".as_bytes())).unwrap();
+        assert_eq!(text, json!([{ "type": "text", "text": "# hi" }]));
+        let big = [&b"GIF89a"[..], &vec![0; MAX_IMAGE_BYTES]].concat();
+        let json = serde_json::to_value(file_content("big.gif", &big)).unwrap();
+        assert_eq!(json.as_array().unwrap().len(), 1);
+        assert!(json[0]["text"].as_str().unwrap().contains("too large"));
+    }
 
     #[test]
     fn a_second_turn_for_a_busy_agent_is_refused_without_locking_up() {

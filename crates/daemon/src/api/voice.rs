@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use ferrobot_core::{AgentId, MailMessage};
-use ferrobot_store::{Room, RoomLine};
+use ferrobot_store::{LineReaction, Room, RoomLine};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -675,6 +675,9 @@ pub(crate) struct RoomTranscript {
     room: Room,
     /// Oldest first; the last 1000.
     lines: Vec<RoomLine>,
+    /// The agents' emoji on lines of a group chat (`react` with `line_id`), by line; a
+    /// `line_reaction` event announces a new one.
+    reactions: Vec<LineReaction>,
     /// The member whose turn it is (writing or speaking), if any; `room_floor` events follow it.
     speaking: Option<AgentId>,
     /// A call among agents the operator can join (`POST /v1/rooms/{id}/call`).
@@ -700,6 +703,7 @@ pub(crate) async fn get_room(
     Ok(Json(RoomTranscript {
         room: state.store.room(id).await?,
         lines: state.store.room_lines(id, 1000).await?,
+        reactions: state.store.line_reactions(id).await?,
         speaking: state.floor_of(id).await,
         joinable: state.among_agents(id).await,
     }))

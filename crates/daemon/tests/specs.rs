@@ -144,13 +144,14 @@ fn every_routed_path_is_documented() {
         "/v1/webhooks/outgoing",
         "/v1/webhooks/outgoing/{id}",
         "/v1/connectors/{id}/previous-agents",
+        "/v1/groups/{id}/lines/{line_id}/reaction",
         "/hooks/{id}/{secret}",
     ] {
         assert!(documented.contains(&path), "{path} missing from OpenAPI");
     }
     assert_eq!(
         documented.len(),
-        99,
+        100,
         "undocumented extra paths: {documented:?}"
     );
 }

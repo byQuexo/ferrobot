@@ -124,14 +124,18 @@ pub enum Approval {
     /// An agent wants a CLI in its computer (`propose_cli` tool). Approving adds it for that
     /// agent; a token, if it needs one, goes in under Settings, never on a card.
     AddCli { cli: crate::Cli, requester: AgentId },
-    /// An agent offers the operator a slash command (`add_command` tool). Its prompt is later
-    /// sent in the operator's name, so Auto mode never skips this card.
+    /// An agent offers the operator a slash command (`add_command` tool), or a change to one
+    /// (`update_command`). Its prompt is later sent in the operator's name, so Auto mode never
+    /// skips this card.
     AddCommand {
         name: String,
         description: String,
         prompt: String,
         as_task: bool,
         requester: AgentId,
+        /// The command it changes, by name; `null`: a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaces: Option<String>,
     },
     /// An agent wants a routine of its own (`create_routine` tool), or to change one
     /// (`update_routine`): `prompt` reaches it on `schedule` (cron, the daemon's time zone).

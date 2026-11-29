@@ -45,6 +45,7 @@ import {
 } from "../src/lib/timeline.ts";
 import {
   CallScript,
+  byLine,
   clampVolume,
   firstClause,
   callChanged,
@@ -1569,6 +1570,25 @@ describe("voice call", () => {
     const nameOf = (id: string): string | undefined => names.get(id);
     assert.equal(roomTitle(["a", "gone", "b"], nameOf), "Call · team-lead, product-compare");
     assert.equal(roomTitle(["gone"], nameOf), "Call");
+  });
+
+  it("groups a group line's reactions by emoji, in order, yours as null", () => {
+    const got = byLine([
+      { line_id: 4, agent: "a", emoji: "👍" },
+      { line_id: 3, agent: "b", emoji: "🎉" },
+      { line_id: 4, agent: "b", emoji: "👍" },
+      { line_id: 4, agent: "c", emoji: "❤️" },
+      { line_id: 4, agent: null, emoji: "❤️" },
+    ]);
+    assert.deepEqual(
+      [...(got.get(4) ?? [])],
+      [
+        ["👍", ["a", "b"]],
+        ["❤️", ["c", null]],
+      ],
+    );
+    assert.deepEqual([...(got.get(3) ?? [])], [["🎉", ["b"]]]);
+    assert.equal(got.get(5), undefined);
   });
 
   it("sends a group's members only when they changed", () => {

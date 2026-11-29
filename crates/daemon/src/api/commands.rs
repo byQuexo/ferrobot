@@ -122,8 +122,47 @@ pub(crate) async fn put_commands(
     Ok(Json(out))
 }
 
-/// An agent's `add_command`: always a card, Auto mode or not, since the prompt is later sent
-/// in the operator's name. Returns the card's id.
+/// The commands as agents see them (`list_commands`).
+pub(crate) async fn summaries(
+    state: &AppState,
+) -> Result<Vec<ferrobot_mcp::CommandSummary>, ApiError> {
+    Ok(load(state)
+        .await?
+        .into_iter()
+        .map(|c| ferrobot_mcp::CommandSummary {
+            name: c.name,
+            description: c.description,
+            prompt: c.prompt,
+            as_task: c.as_task,
+            added_by: c.added_by,
+        })
+        .collect())
+}
+
+/// An agent's `delete_command`: only a command it offered itself, without a card (it only
+/// takes away what it gave). The operator's own and other agents' stay.
+pub(crate) async fn delete_own(
+    state: &AppState,
+    requester: AgentId,
+    name: &str,
+) -> Result<(), ApiError> {
+    let mut list = load(state).await?;
+    let Some(at) = list.iter().position(|c| c.name == name) else {
+        return Err(ApiError::NotFound(format!(
+            "there is no /{name}; see list_commands"
+        )));
+    };
+    if list[at].added_by != Some(requester) {
+        return Err(ApiError::Conflict(format!(
+            "/{name} is not one you offered; ask the operator to delete it in Settings, Commands"
+        )));
+    }
+    list.remove(at);
+    save_json(state, SETTING, &list).await
+}
+
+/// An agent's `add_command` or `update_command`: always a card, Auto mode or not, since the
+/// prompt is later sent in the operator's name. Returns the card's id.
 pub(crate) async fn request(
     state: &AppState,
     requester: AgentId,
@@ -137,13 +176,23 @@ pub(crate) async fn request(
         added_by: Some(requester),
     })?;
     let list = load(state).await?;
-    if list.iter().any(|c| c.name == command.name) {
+    if let Some(old) = &req.replaces
+        && !list.iter().any(|c| &c.name == old)
+    {
+        return Err(ApiError::NotFound(format!(
+            "there is no /{old}; see list_commands"
+        )));
+    }
+    if list
+        .iter()
+        .any(|c| c.name == command.name && Some(&c.name) != req.replaces.as_ref())
+    {
         return Err(ApiError::Conflict(format!(
             "/{} already exists; pick another name",
             command.name
         )));
     }
-    if list.len() >= MAX_COMMANDS {
+    if req.replaces.is_none() && list.len() >= MAX_COMMANDS {
         return Err(ApiError::Conflict(format!(
             "the operator already has {MAX_COMMANDS} commands"
         )));
@@ -154,12 +203,26 @@ pub(crate) async fn request(
     } else {
         "as your message"
     };
+    let (title, ask) = match &req.replaces {
+        Some(old) if *old == command.name => (
+            format!("{who} suggests a change"),
+            format!("Change /{old}?"),
+        ),
+        Some(old) => (
+            format!("{who} suggests a change"),
+            format!("Change /{old} into /{}?", command.name),
+        ),
+        None => (
+            format!("{who} offers a command"),
+            format!("Add /{} to your message box?", command.name),
+        ),
+    };
     let prompt = format!(
-        "Add /{} to your message box?\n{}\nSends, {how}:\n\n{}",
-        command.name, command.description, command.prompt
+        "{ask}\n{}\nSends, {how}:\n\n{}",
+        command.description, command.prompt
     );
     let card = QuestionEvent::approval(
-        format!("{who} offers a command"),
+        title,
         prompt,
         Approval::AddCommand {
             name: command.name,
@@ -167,6 +230,7 @@ pub(crate) async fn request(
             prompt: command.prompt,
             as_task: command.as_task,
             requester,
+            replaces: req.replaces,
         },
     )
     .in_turn(state.hub.current_turn(requester));
@@ -174,8 +238,9 @@ pub(crate) async fn request(
     crate::agents::post_card(state, chat, &card).await
 }
 
-/// The operator's answer to a command card: approved, the command is added unless its name
-/// was taken meanwhile (`409`, the card stays open); either way the agent gets a message.
+/// The operator's answer to a command card: approved, the command is added (or the one it
+/// replaces changed in place) unless its name was taken or the old one deleted meanwhile
+/// (`409`, the card stays open); either way the agent gets a message.
 pub(crate) async fn answer_card(
     state: &AppState,
     chat: AgentId,
@@ -189,28 +254,51 @@ pub(crate) async fn answer_card(
         prompt,
         as_task,
         requester,
+        replaces,
     } = approval
     else {
         return Err(ApiError::Internal("not a command card".into()));
     };
     let note = if approves(&answers) {
         let mut list = load(state).await?;
-        if list.iter().any(|c| &c.name == name) {
+        if list
+            .iter()
+            .any(|c| &c.name == name && Some(&c.name) != replaces.as_ref())
+        {
             return Err(ApiError::Conflict(format!(
                 "/{name} exists now: rename or delete it first, or decline"
             )));
         }
-        list.push(Command {
+        let mut command = Command {
             name: name.clone(),
             description: description.clone(),
             prompt: prompt.clone(),
             as_task: *as_task,
             added_by: Some(*requester),
-        });
+        };
+        match replaces {
+            Some(old) => {
+                let Some(at) = list.iter().position(|c| &c.name == old) else {
+                    return Err(ApiError::Conflict(format!(
+                        "/{old} was deleted meanwhile; decline"
+                    )));
+                };
+                // Still the operator's own, or still the agent's that offered it.
+                command.added_by = list[at].added_by;
+                list[at] = command;
+            }
+            None => list.push(command),
+        }
         save_json(state, SETTING, &list).await?;
-        format!("The operator added your command /{name}.")
+        match replaces {
+            Some(old) => format!("The operator changed /{old} as you suggested."),
+            None => format!("The operator added your command /{name}."),
+        }
     } else {
-        format!("The operator declined your command /{name}.")
+        match replaces {
+            Some(old) => format!("The operator declined your change to /{old}."),
+            None => format!("The operator declined your command /{name}."),
+        }
     };
     let msg = crate::agents::tell(state, *requester, note).await?;
     let answered = QuestionAnswered {

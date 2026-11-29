@@ -403,7 +403,8 @@ const COMMANDS_NOTE: &str = "Your operator can keep reusable prompts as slash co
 message box. When they ask for the same kind of thing again, or a request would make a handy \
 reusable prompt, offer to turn it into one, e.g. \"This sounds like a good case for a command: \
 shall I add /weekly-report for you?\" If they agree or ask for one, use add_command; they approve \
-it on a card.";
+it on a card. list_commands shows the ones they have: to change one, use update_command (a card \
+too) instead of adding a second; delete_command takes back one you offered.";
 
 /// For agents with the Team group: a task's answer goes back once, so blocked and resumed work
 /// must be reported.

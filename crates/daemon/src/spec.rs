@@ -134,6 +134,7 @@ pub const QUESTION_CARD_FILE: &str = "question-card.v1.schema.json";
         api::groups::delete_group,
         api::groups::post_group_message,
         api::groups::call_group,
+        api::groups::react_to_line,
         api::settings::get_settings,
         api::settings::put_settings,
         api::commands::get_commands,

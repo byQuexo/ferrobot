@@ -1178,6 +1178,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/groups/{id}/lines/{line_id}/reaction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reacts to an agent's line in the group with one emoji (a `user_line_reaction` event, kept
+         *     with that agent); a new one replaces your earlier one on that line. Unlike in its chat, the
+         *     agent is not told, so no turn starts outside the group's order. `GET /v1/rooms/{id}` lists it
+         *     in `reactions` with `agent` null.
+         */
+        post: operations["react_to_line"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/groups/{id}/messages": {
         parameters: {
             query?: never;
@@ -2092,6 +2114,8 @@ export interface components {
             prompt: string;
             as_task: boolean;
             requester: components["schemas"]["AgentId"];
+            /** @description The command it changes, by name; `null`: a new one. */
+            replaces?: string | null;
             /** @enum {string} */
             kind: "add_command";
         } | {
@@ -2844,6 +2868,20 @@ export interface components {
             resets?: string | null;
         };
         /**
+         * @description An emoji on a group line; a newer one by the same agent (or the operator) on the same line
+         *     replaces the one before.
+         */
+        LineReaction: {
+            /** Format: int64 */
+            line_id: number;
+            /**
+             * Format: uuid
+             * @description The agent that reacted; `null`: the operator.
+             */
+            agent?: string | null;
+            emoji: string;
+        };
+        /**
          * @description How live speech is cut into messages.
          * @enum {string}
          */
@@ -3271,6 +3309,11 @@ export interface components {
         RoomTranscript: components["schemas"]["Room"] & {
             /** @description Oldest first; the last 1000. */
             lines: components["schemas"]["RoomLine"][];
+            /**
+             * @description The agents' emoji on lines of a group chat (`react` with `line_id`), by line; a
+             *     `line_reaction` event announces a new one.
+             */
+            reactions: components["schemas"]["LineReaction"][];
             speaking?: components["schemas"]["AgentId"] | null;
             /** @description A call among agents the operator can join (`POST /v1/rooms/{id}/call`). */
             joinable: boolean;
@@ -8002,6 +8045,60 @@ export interface operations {
             };
             /** @description Voice is switched off, or a call is running */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    react_to_line: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group (room) id */
+                id: number;
+                /** @description Id of an agent's line in the group */
+                line_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReactionRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not one emoji, or not an agent's line */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing or wrong API token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unknown group or line */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

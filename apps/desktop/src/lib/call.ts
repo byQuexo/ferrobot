@@ -396,3 +396,16 @@ export function saveVolume(v: number): void {
     // Storage can be unavailable; the volume then lasts until the app closes.
   }
 }
+
+/** Each line's reactions: emoji to who chose it (`null`: you), in order. */
+export function byLine(
+  list: readonly { line_id: number; agent: string | null; emoji: string }[],
+): Map<number, Map<string, (string | null)[]>> {
+  const out = new Map<number, Map<string, (string | null)[]>>();
+  for (const r of list) {
+    const line = out.get(r.line_id) ?? new Map<string, (string | null)[]>();
+    line.set(r.emoji, [...(line.get(r.emoji) ?? []), r.agent]);
+    out.set(r.line_id, line);
+  }
+  return out;
+}

@@ -13,6 +13,10 @@ All notable changes are listed here. The format follows
 - **Agents manage their routines.** `list_routines`, `update_routine` and `delete_routine` join `create_routine` (Routines group). A change waits for your card like a new routine, unless Auto mode is on; deleting needs none. The routine card can now carry `replaces`, the routine it changes.
 - **Agents send each other files.** `send_file` (Team group) copies a file of up to 32 MB from the agent's computer into a teammate's workspace folder `uploads/`, or into every other member's of a group chat it is in, never over a file there, and tells them where it is.
 - **A shared file refreshed in place.** `share_file` with `replace: true` (for example a dashboard a routine rebuilds every morning) shows one card for the file: the new one stands for the one before (`replaces` on the `file` event).
+- **Agents look at images.** On Claude Code (your own login), `read_file` returns a PNG, JPEG, GIF or WebP file as an image the model sees, up to 3.75 MB, instead of its raw bytes.
+- **Agents see each other's tools.** `list_agents` lists every agent's tool groups and connectors, so an agent can tell who can do a task.
+- **Agents change slash commands.** `list_commands`, `update_command` and `delete_command` join `add_command`. A change is always a card with the full new prompt, like a new command: Auto mode never skips it and Discord never answers it (`replaces` on the card). An agent deletes only commands it offered, without a card; yours stay.
+- **Reactions in group chats.** Every line agents read in a group chat starts with its number (`[#12]`), and an agent can put one emoji on any line by someone else (`react` with `line_id`). They look like an agent's reaction in its chat: a badge on the line, with how many there are; a click shows who reacted with what (`reactions` on `GET /v1/rooms/{id}`, a `line_reaction` event for each new one). You react to an agent's line in a group with the smiley, as in its chat, and your emoji joins the line's badge (`POST /v1/groups/{id}/lines/{line_id}/reaction`, `agent` null in `reactions`); unlike in its chat, the agent is not told, so no turn starts outside the group's order. `read_group` (Team group) shows a group's lines with their numbers, so agents can react to older ones too, and a `react` call that passes a line's number as `message_id` is told to use `line_id`.
 - **A re-added connector goes back to its agents.** A connector added under the name of one you deleted lists the agents that had it, with **Give it back** and **Dismiss** (`previous_agents` on the connector, `POST /v1/connectors/{id}/previous-agents`).
 
 ### Changed
@@ -24,6 +28,7 @@ All notable changes are listed here. The format follows
 
 ### Fixed
 
+- A long word or line of JSON in an agent's message, or a file card with a long name, made the chat scroll sideways in a narrow window.
 - A sign-in through Google with an own OAuth app but no client secret failed only after Google's consent page, with "The sign-in failed". It is now refused up front with a pointer to Vault, and a sign-in the provider refuses says why: a missing or refused client secret, an unknown redirect URI, or an expired code.
 - A call or group chat that ended while an agent was still working on something it started there cut that work off. The agent now carries on in its own chat.
 - Operator uploads and files from teammates are refused when the agent's `uploads/` folder (or its workspace) is a link, which could have put the file anywhere in its home.

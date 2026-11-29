@@ -61,7 +61,10 @@ const HEARD_INTRO: &str = "In the call since your last turn:\n";
 /// Leads every group chat turn outside a call.
 const GROUP_NOTE: &str = "(Group chat: the operator and every agent in the group read every \
     line. Reply when you are asked or add something new, otherwise reply exactly (pass); never \
-    repeat what was said. Talk to the others in your reply, not with send_message.)\n\n";
+    repeat what was said. Talk to the others in your reply, not with send_message. Each line \
+    starts with its number, like [#12]: to acknowledge one without words, call react with \
+    {\"line_id\": 12, \"emoji\": \"👍\"} (no message_id) and reply (pass). read_group shows \
+    earlier lines with their numbers.)\n\n";
 const GROUP_INTRO: &str = "In the group since your last turn:\n";
 const _: () = assert!(GROUP_NOTE.len() <= MAX_NOTE_BYTES && HEARD_INTRO.len() <= GROUP_INTRO.len());
 /// Room lines waiting for one agent; the oldest go first. The newest always fits.
@@ -176,14 +179,19 @@ impl Call {
         }
     }
 
-    /// Keeps `line` for every member but `from`.
-    fn hear(&mut self, from: Option<AgentId>, line: &str) {
+    /// Keeps `line` for every member but `from`; in a group chat led by its number `id`, which
+    /// `react` takes.
+    fn hear(&mut self, from: Option<AgentId>, line: &str, id: Option<i64>) {
+        let line = match id {
+            Some(id) if self.group => format!("[#{id}] {line}"),
+            _ => line.to_owned(),
+        };
         for other in &self.agents {
             if from == Some(*other) {
                 continue;
             }
             let queue = self.heard.entry(*other).or_default();
-            queue.push_back(line.to_owned());
+            queue.push_back(line.clone());
             // Counted as `start_turn` joins them.
             while queue.iter().map(|l| l.len() + 1).sum::<usize>() > MAX_ROOM_HEARD_BYTES {
                 queue.pop_front();
@@ -193,9 +201,9 @@ impl Call {
 
     /// The operator spoke in the room: everyone is due it, host first, or only the members it
     /// names; the agents' count restarts.
-    fn operator_said(&mut self, text: &str) {
+    fn operator_said(&mut self, text: &str, id: Option<i64>) {
         self.agent_lines = 0;
-        self.hear(None, &format!("{OPERATOR}{text}"));
+        self.hear(None, &format!("{OPERATOR}{text}"), id);
         let named = named(text, &self.agents);
         self.directed = !named.is_empty();
         self.order = if self.directed {
@@ -208,8 +216,8 @@ impl Call {
 
     /// `agent` said `text` in the room: the others are due it (after a line that named members,
     /// only those `text` names), unless past [`MAX_AGENT_LINES`].
-    fn agent_said(&mut self, agent: AgentId, text: &str) {
-        self.hear(Some(agent), &line_of(agent, text));
+    fn agent_said(&mut self, agent: AgentId, text: &str, id: Option<i64>) {
+        self.hear(Some(agent), &line_of(agent, text), id);
         self.last = Some((Sender::Agent(agent), text.to_owned()));
         self.agent_lines += 1;
         let most = if self.among_agents {
@@ -272,7 +280,7 @@ impl Call {
     /// `host` opened with `topic`: the others hear it, and `host`'s running turn `turn` speaks
     /// first while the floor is free.
     fn announce(&mut self, host: AgentId, topic: &str, turn: Option<String>) {
-        self.hear(Some(host), &line_of(host, topic));
+        self.hear(Some(host), &line_of(host, topic), None);
         self.last = Some((Sender::Agent(host), topic.to_owned()));
         if self.floor.is_none()
             && let Some(turn) = turn
@@ -735,8 +743,8 @@ impl AppState {
     /// The operator said `text` in `talk`'s room `room`: a line, and the next member due gets
     /// the floor.
     async fn operator_line(&self, talk: &mut Call, room: i64, text: &str) -> Vec<MailMessage> {
-        self.add_line(room, Sender::User, text, None).await;
-        talk.operator_said(text);
+        let id = self.add_line(room, Sender::User, text, None).await;
+        talk.operator_said(text, id);
         self.hand_on(talk).await.into_iter().collect()
     }
 
@@ -819,9 +827,10 @@ impl AppState {
     /// Ends `turn` if it holds `talk`'s floor; a completed one's words become a line.
     async fn turn_said(&self, talk: &mut Call, turn: &str, outcome: TurnOutcome) {
         if let (Some(room), Some((speaker, words))) = (talk.room, talk.end_turn(turn, outcome)) {
-            self.add_line(room, Sender::Agent(speaker), &words, None)
+            let id = self
+                .add_line(room, Sender::Agent(speaker), &words, None)
                 .await;
-            talk.agent_said(speaker, &words);
+            talk.agent_said(speaker, &words, id);
         }
     }
 
@@ -863,14 +872,28 @@ impl AppState {
         Ok(())
     }
 
-    async fn add_line(&self, room: i64, speaker: Sender, body: &str, invited: Option<AgentId>) {
+    /// Saves a room line and shows it; its id, or `None` when it could not be saved.
+    async fn add_line(
+        &self,
+        room: i64,
+        speaker: Sender,
+        body: &str,
+        invited: Option<AgentId>,
+    ) -> Option<i64> {
         match self
             .store
             .add_room_line(room, speaker, body.to_owned(), invited)
             .await
         {
-            Ok(line) => self.publish(UiEvent::RoomLine { line }),
-            Err(e) => tracing::warn!(error = %e, "call room line not saved"),
+            Ok(line) => {
+                let id = line.id;
+                self.publish(UiEvent::RoomLine { line });
+                Some(id)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "call room line not saved");
+                None
+            }
         }
     }
 
@@ -934,9 +957,37 @@ mod tests {
             call.text("t", text);
         }
         if let Some((speaker, words)) = call.end_turn("t", TurnOutcome::Completed) {
-            call.agent_said(speaker, &words);
+            call.agent_said(speaker, &words, None);
         }
         (agent, prompt)
+    }
+
+    #[test]
+    fn group_lines_carry_their_number_for_react_and_call_lines_do_not() {
+        let (a, b) = (id(1), id(2));
+        let mut group = Call {
+            group: true,
+            ..room_of(vec![a, b])
+        };
+        group.operator_said("hi all", Some(7));
+        group.agent_said(b, "hello", Some(8));
+        assert_eq!(
+            Vec::from(group.heard[&a].clone()),
+            [
+                format!("[#7] {OPERATOR}hi all"),
+                format!("[#8] {}", line_of(b, "hello"))
+            ]
+        );
+        assert!(
+            group.note(a).contains(r#"react with {"line_id": 12"#)
+                && group.note(a).contains("read_group")
+        );
+        let mut call = room_of(vec![a, b]);
+        call.operator_said("hi all", Some(7));
+        assert_eq!(
+            Vec::from(call.heard[&a].clone()),
+            [format!("{OPERATOR}hi all")]
+        );
     }
 
     #[test]
@@ -944,7 +995,7 @@ mod tests {
         let (a, b) = (id(1), id(2));
         let mut call = room_of(vec![a, b]);
         for i in 0..40 {
-            call.agent_said(b, &format!("{i} {}", "x".repeat(3000)));
+            call.agent_said(b, &format!("{i} {}", "x".repeat(3000)), None);
         }
         let queue = &call.heard[&a];
         assert!(queue.iter().all(|l| l.len() <= MAX_LINE_CHARS + 41));
@@ -968,7 +1019,7 @@ mod tests {
     fn a_line_that_names_members_is_theirs_to_answer() {
         let (a, b, c) = (id(1), id(2), id(3));
         let mut call = room_of(vec![a, b, c]);
-        call.operator_said(&format!("<@{c}> and <@{b}>, status? <@{c}>"));
+        call.operator_said(&format!("<@{c}> and <@{b}>, status? <@{c}>"), None);
         assert_eq!(
             Vec::from(call.order.clone()),
             [c, b],
@@ -984,7 +1035,7 @@ mod tests {
             "unnamed replies make nobody due"
         );
 
-        call.operator_said("everyone?");
+        call.operator_said("everyone?", None);
         assert_eq!(
             Vec::from(call.order.clone()),
             [a, b, c],
@@ -996,14 +1047,14 @@ mod tests {
     fn agents_take_the_floor_one_at_a_time_up_to_the_cap() {
         let (a, b, c) = (id(1), id(2), id(3));
         let mut call = room_of(vec![a, b, c]);
-        call.operator_said("ok");
+        call.operator_said("ok", None);
         assert_eq!(call.next_speaker(), Some(a), "the host first");
         assert_eq!(call.next_speaker(), None, "one at a time");
         assert_eq!(call.start_turn(b, "x"), None, "not b's turn");
         assert!(call.start_turn(a, "t").unwrap().contains(HOST_NOTE));
         call.text("t", "early");
         let (speaker, words) = call.end_turn("t", TurnOutcome::Completed).unwrap();
-        call.agent_said(speaker, &words);
+        call.agent_said(speaker, &words, None);
         let (who, prompt) = take_turn(&mut call, "");
         assert_eq!(who, b, "then in join order");
         assert!(!prompt.contains(HOST_NOTE));
@@ -1018,7 +1069,7 @@ mod tests {
         }
         assert_eq!(spoke, [a, b, c, a], "past the cap nobody new is due");
         assert_eq!(call.next_speaker(), None, "the room waits for the operator");
-        call.operator_said("go on");
+        call.operator_said("go on", None);
         assert_eq!(take_turn(&mut call, "").0, a);
         let (who, prompt) = take_turn(&mut call, "");
         assert_eq!(who, b);
@@ -1032,7 +1083,7 @@ mod tests {
     fn an_interrupted_turn_makes_no_line_and_waits_for_the_operator() {
         let (a, b) = (id(1), id(2));
         let mut call = room_of(vec![a, b]);
-        call.operator_said("ok");
+        call.operator_said("ok", None);
         call.next_speaker();
         call.start_turn(a, "t");
         call.text("t", "cut");
@@ -1083,9 +1134,9 @@ mod tests {
         let mut call = room_of(vec![a, b]);
         call.language = Some("fil".into());
         for _ in 0..3000 {
-            call.agent_said(b, "x");
+            call.agent_said(b, "x", None);
         }
-        call.operator_said(&"y".repeat(MAX_CALL_TEXT_BYTES));
+        call.operator_said(&"y".repeat(MAX_CALL_TEXT_BYTES), None);
         let (_, prompt) = take_turn(&mut call, "");
         assert!(prompt.len() <= MAX_TEXT_BYTES, "{}", prompt.len());
         assert!(prompt.ends_with('y'), "the operator's words stay whole");

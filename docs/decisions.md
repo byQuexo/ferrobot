@@ -1836,3 +1836,32 @@ A review of the release before it shipped changed these decisions:
   like task continuations) but hidden behind a `carried_on` line, so it never shows as theirs.
 - Not built from the report: live connector data in shared pages (a page calling connector tools
   is a way out for data), and the agents' feature requests, listed for Tim instead.
+
+## The agents' feature requests from the same report (2026-11-29)
+
+- **Images in `read_file`** (Claude Code only; the other drivers read files with their own
+  tools): told apart by their first bytes, not the name, and only the four types the Claude API
+  takes. Up to 3.75 MB, so the base64 stays within the API's 5 MB per image; bigger ones get a
+  note to make a smaller copy.
+- **`list_agents` shows tool groups and connector names**, never a connector's URL or command,
+  and still only the caller's own instructions.
+- **Commands**: changing one is the same card as adding one (`replaces`, like routines), since its
+  prompt is later sent in the operator's name, so Auto mode and Discord never decide it. An agent
+  may suggest a change to any command, the operator's own included; the card protects them. It
+  deletes only commands it offered, without a card, like its own routines; the operator's own and
+  other agents' stay, so a command never disappears from the operator's box without their word.
+  A change keeps the command's place in the list and who offered it.
+- **Reactions in group chats**: agents never saw room line ids, so each line they read in a group
+  is led by `[#id]`; voice calls keep plain lines (they are read aloud). A reaction is an event of
+  the reacting agent (`line_reaction`, no new table), read back per room with `json_extract`; the
+  events table has no index on `kind`, fine at today's sizes. Only lines by someone else, in a
+  group the agent is in.
+- **Your reactions in a group** are kept as an event of the agent whose line it is
+  (`user_line_reaction`), since events belong to an agent; they go when that agent does. Unlike in
+  its chat, the agent is not told: a note would start a turn outside the group's order.
+- **Claude Code keeps an old tool schema in a resumed session.** It loads an MCP tool's schema once
+  (tool search) and the session keeps that copy, so after an update a long-running agent can still
+  see `react` with a required `message_id` and no `line_id`, while the daemon checks the new one.
+  Not fixable from ferrobot; the group note spells out the call, and `react` answers a line's
+  number passed as `message_id` with "use line_id". Agents find old lines' numbers with
+  `read_group` (Team group), since lines they read before the update came without numbers.

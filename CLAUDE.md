@@ -454,6 +454,9 @@ daemon, `docker ps -a` must be empty of ferrobot containers.
 - The task check ran only against a fake chat-completions upstream; the Claude Code (Haiku) and
   Anthropic Messages checks never ran, and whether Codex and ACP sessions see `finish_task`
   appear mid-session (their tool lists may be cached) is untested.
+- Claude Code agents with a resumed session keep the MCP tool schemas they loaded before a daemon
+  update (seen with `react` on 2026-11-29): a changed tool's new fields stay unknown to them until a
+  new session; tool texts and errors name the fields (`docs/decisions.md`).
 - The Obsidian vault memory ran only against a temp folder, never with
   Obsidian open; frontmatter with CRLF line endings is not parsed.
 

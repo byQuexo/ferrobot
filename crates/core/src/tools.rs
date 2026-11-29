@@ -11,11 +11,12 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ToolGroup {
     /// `list_agents`, `send_message`, `read_mailbox`, `assign_task`, `list_tasks`, `call_agents`,
-    /// `decide_approval`.
+    /// `decide_approval`, `send_file`, `read_group`.
     Team,
     /// `remember`, `recall`, `forget`.
     Memory,
-    /// `ask_user`, `share_file`, `react`, `invite_to_call`, `hang_up`, `send_to_discord`.
+    /// `ask_user`, `share_file`, `react`, `invite_to_call`, `hang_up`, `send_to_discord`,
+    /// `add_command`, `list_commands`, `update_command`, `delete_command`.
     Operator,
     /// `create_agent`, `set_agent_tools`.
     CreateAgents,

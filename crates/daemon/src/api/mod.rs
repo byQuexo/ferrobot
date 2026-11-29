@@ -273,6 +273,10 @@ fn integrations() -> Router<AppState> {
         .route("/v1/groups/{id}/messages", post(groups::post_group_message))
         .route("/v1/groups/{id}/call", post(groups::call_group))
         .route(
+            "/v1/groups/{id}/lines/{line_id}/reaction",
+            post(groups::react_to_line),
+        )
+        .route(
             "/v1/voice/transcription",
             post(voice::transcription).layer(axum::extract::DefaultBodyLimit::max(
                 crate::voice::MAX_AUDIO_BYTES,

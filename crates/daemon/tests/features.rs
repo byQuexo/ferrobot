@@ -7583,6 +7583,7 @@ async fn agents_name_new_agents_by_the_operators_convention() {
 }
 
 /// Stands in for the host's `claude`: logs what it got and answers like `claude -p` stream-json.
+#[cfg(unix)]
 const FAKE_CLAUDE: &str = r###"#!/bin/sh
 here="$(dirname "$0")"
 case "$1" in
@@ -7618,6 +7619,7 @@ echo '{"type":"assistant","message":{"id":"msg_1","model":"claude-sonnet-4-5","c
 echo '{"type":"result","subtype":"success","is_error":false,"result":"hello","session_id":"s1","modelUsage":{"claude-sonnet-4-5":{"contextWindow":200000}}}'
 "###;
 
+#[cfg(unix)]
 async fn claude_code_turn(
     agents: &str,
     token: &str,
@@ -8709,12 +8711,12 @@ async fn groups_talk_by_room_rules_and_a_call_to_one_lands_in_it() {
         "{body}"
     );
     assert!(
-        body.ends_with("In the group since your last turn:\nThe operator: Status?"),
+        body.ends_with("In the group since your last turn:\n[#1] The operator: Status?"),
         "{body}"
     );
     let body = say_turn(&mut bob_ws, "Agreed.").await;
     assert!(
-        body.ends_with("The operator: Status?\n@ann: All green."),
+        body.ends_with("[#1] The operator: Status?\n[#2] @ann: All green."),
         "{body}"
     );
     assert!(
@@ -10287,6 +10289,8 @@ async fn the_desktop_is_opt_in_paused_for_the_operator_and_never_with_a_cli_acco
     );
 }
 
+// The fake `claude` is a shell script.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_claude_code_call_lasts_from_its_request_to_its_answer() {
     use std::os::unix::fs::PermissionsExt;
@@ -10758,6 +10762,231 @@ async fn agents_offer_commands_on_a_card_even_in_auto_mode() {
         202,
         "the card stays open"
     );
+}
+
+#[tokio::test]
+async fn agents_change_commands_on_a_card_and_delete_only_their_own() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let auto = json!({"auto_mode": true});
+    assert_eq!(http(&d.ui, "PUT", "/v1/settings", Some(auto)).await.0, 200);
+    let ada = create_id(&d, json!({"name": "ada"})).await;
+    let own = json!([{"name": "review", "description": "Review", "prompt": "Review $ARGUMENTS"}]);
+    assert_eq!(http(&d.ui, "PUT", "/v1/commands", Some(own)).await.0, 200);
+    let client = mcp_as(&d, backend.token("ada")).await;
+    let commands = || async { http(&d.ui, "GET", "/v1/commands", None).await.1 };
+    let fails = |tool: &'static str, args: Value| {
+        let params = rmcp::model::CallToolRequestParams::new(tool)
+            .with_arguments(args.as_object().cloned().unwrap());
+        let client = &client;
+        async move { client.call_tool(params).await.is_err() }
+    };
+    let offer = json!({"name": "weekly", "description": "Week", "prompt": "Sum up the week"});
+    call(&client, "add_command", offer).await;
+    let qid = approval_card(&d, &ada, 0).await;
+    assert_eq!(decide(&d, &ada, qid, "approve").await.0, 202);
+
+    let listed = call(&client, "list_commands", json!({})).await;
+    let seen: Vec<_> = listed["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["name"].clone(), c["prompt"].clone(), c["yours"].clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (json!("review"), json!("Review $ARGUMENTS"), json!(false)),
+            (json!("weekly"), json!("Sum up the week"), json!(true))
+        ]
+    );
+
+    // A change to the operator's own: a card even in Auto mode, then changed in place.
+    let change = json!({"name": "/review", "prompt": "Review closely: $ARGUMENTS"});
+    assert_eq!(
+        call(&client, "update_command", change).await["status"],
+        "pending"
+    );
+    let qid = approval_card(&d, &ada, qid).await;
+    let card = events(&d, &ada)
+        .await
+        .into_iter()
+        .find(|e| e["id"] == qid)
+        .unwrap();
+    assert_eq!(card["payload"]["approval"]["replaces"], "review");
+    let shown = card["payload"]["card"]["questions"][0]["prompt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        shown.starts_with("Change /review?") && shown.contains("Review closely: $ARGUMENTS"),
+        "{shown}"
+    );
+    assert_eq!(decide(&d, &ada, qid, "approve").await.0, 202);
+    let list = commands().await;
+    assert_eq!(
+        (
+            &list[0]["name"],
+            &list[0]["prompt"],
+            &list[0]["description"]
+        ),
+        (
+            &json!("review"),
+            &json!("Review closely: $ARGUMENTS"),
+            &json!("Review")
+        )
+    );
+    assert_eq!(list[0]["added_by"], Value::Null, "still the operator's own");
+    let told = mail(&d, &ada).await;
+    assert!(
+        told.iter()
+            .any(|m| m["body"] == "The operator changed /review as you suggested."),
+        "{told:?}"
+    );
+
+    // Renamed onto a name in use, or a command that is not there: refused at once.
+    assert!(
+        fails(
+            "update_command",
+            json!({"name": "review", "new_name": "weekly"})
+        )
+        .await
+    );
+    assert!(fails("update_command", json!({"name": "gone", "prompt": "x"})).await);
+
+    // A rename keeps its place and who offered it.
+    let rename = json!({"name": "weekly", "new_name": "week-sum"});
+    call(&client, "update_command", rename).await;
+    let qid = approval_card(&d, &ada, qid).await;
+    assert_eq!(decide(&d, &ada, qid, "approve").await.0, 202);
+    let list = commands().await;
+    assert_eq!(
+        (&list[1]["name"], &list[1]["added_by"]),
+        (&json!("week-sum"), &json!(ada))
+    );
+
+    // Deleting: only one's own, without a card.
+    assert!(fails("delete_command", json!({"name": "review"})).await);
+    assert_eq!(commands().await.as_array().unwrap().len(), 2);
+    call(&client, "delete_command", json!({"name": "week-sum"})).await;
+    let list = commands().await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["name"], "review");
+}
+
+#[tokio::test]
+async fn members_react_to_group_lines_and_everyone_sees_it() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ann = create_id(&d, json!({"name": "ann"})).await;
+    let bob = create_id(&d, json!({"name": "bob"})).await;
+    create(&d, json!({"name": "cy"})).await;
+    let new = json!({"name": "Ops", "members": [ann, bob]});
+    let (status, group) = http(&d.ui, "POST", "/v1/groups", Some(new)).await;
+    assert_eq!(status, 201, "{group}");
+    let id = group["id"].as_i64().unwrap();
+    let path = format!("/v1/groups/{id}/messages");
+    let said = json!({"body": "Release is out."});
+    assert_eq!(http(&d.ui, "POST", &path, Some(said)).await.0, 202);
+    let room = format!("/v1/rooms/{id}");
+    let line = http(&d.ui, "GET", &room, None).await.1["lines"][0]["id"]
+        .as_i64()
+        .unwrap();
+
+    // Agents hear the line with its number.
+    let mut ws = connect_runner(&d.agents, &backend.token("ann")).await;
+    let body = say_turn(&mut ws, "On it.").await;
+    assert!(
+        body.ends_with(&format!("[#{line}] The operator: Release is out.")),
+        "{body}"
+    );
+
+    let ann_mcp = mcp_as(&d, backend.token("ann")).await;
+    let react = json!({"line_id": line, "emoji": "🎉"});
+    assert_eq!(call(&ann_mcp, "react", react).await["ok"], true);
+    let react = json!({"line_id": line, "emoji": "👍"});
+    call(&ann_mcp, "react", react).await;
+    let bob_mcp = mcp_as(&d, backend.token("bob")).await;
+    call(&bob_mcp, "react", json!({"line_id": line, "emoji": "❤️"})).await;
+    let reactions = http(&d.ui, "GET", &room, None).await.1["reactions"].clone();
+    assert_eq!(
+        reactions,
+        json!([
+            {"line_id": line, "agent": ann, "emoji": "👍"},
+            {"line_id": line, "agent": bob, "emoji": "❤️"}
+        ]),
+        "ann's newer one replaced hers"
+    );
+
+    // The operator reacts to an agent's line, not to their own.
+    lines_reach(&d, id, 2).await;
+    let ann_line = http(&d.ui, "GET", &room, None).await.1["lines"][1]["id"]
+        .as_i64()
+        .unwrap();
+    let mine = |line: i64| format!("/v1/groups/{id}/lines/{line}/reaction");
+    let eyes = json!({"emoji": "👀"});
+    for (path, status) in [
+        (mine(ann_line), 204),
+        (mine(line), 400),
+        (mine(ann_line + 50), 404),
+    ] {
+        assert_eq!(
+            http(&d.ui, "POST", &path, Some(eyes.clone())).await.0,
+            status,
+            "{path}"
+        );
+    }
+    let reactions = http(&d.ui, "GET", &room, None).await.1["reactions"].clone();
+    assert_eq!(
+        reactions[2],
+        json!({"line_id": ann_line, "agent": null, "emoji": "👀"})
+    );
+
+    // Members read the group with the lines' numbers.
+    let read = call(&bob_mcp, "read_group", json!({})).await;
+    assert_eq!(read["group"], "Ops");
+    let seen: Vec<_> = read["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l["id"].clone(), l["from"].clone(), l["text"].clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (json!(line), json!("operator"), json!("Release is out.")),
+            (json!(ann_line), json!("@ann"), json!("On it."))
+        ]
+    );
+
+    // A line's number passed as message_id points to line_id.
+    let params = rmcp::model::CallToolRequestParams::new("react").with_arguments(
+        json!({"message_id": ann_line, "emoji": "👍"})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    let err = bob_mcp.call_tool(params).await.unwrap_err().to_string();
+    assert!(err.contains(&format!("line_id {ann_line}")), "{err}");
+
+    // Not a member, both ids, or neither: refused.
+    let cy_mcp = mcp_as(&d, backend.token("cy")).await;
+    for (client, args) in [
+        (&cy_mcp, json!({"line_id": line, "emoji": "👍"})),
+        (
+            &ann_mcp,
+            json!({"line_id": line, "message_id": 1, "emoji": "👍"}),
+        ),
+        (&ann_mcp, json!({"emoji": "👍"})),
+    ] {
+        let params = rmcp::model::CallToolRequestParams::new("react")
+            .with_arguments(args.as_object().cloned().unwrap());
+        assert!(client.call_tool(params).await.is_err(), "{args}");
+    }
+    let params = rmcp::model::CallToolRequestParams::new("read_group")
+        .with_arguments(serde_json::Map::new());
+    let err = cy_mcp.call_tool(params).await.unwrap_err().to_string();
+    assert!(err.contains("no group chat"), "{err}");
 }
 
 #[tokio::test]

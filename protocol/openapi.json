@@ -5127,6 +5127,82 @@
         }
       }
     },
+    "/v1/groups/{id}/lines/{line_id}/reaction": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Reacts to an agent's line in the group with one emoji (a `user_line_reaction` event, kept\nwith that agent); a new one replaces your earlier one on that line. Unlike in its chat, the\nagent is not told, so no turn starts outside the group's order. `GET /v1/rooms/{id}` lists it\nin `reactions` with `agent` null.",
+        "operationId": "react_to_line",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Group (room) id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "description": "Id of an agent's line in the group",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Recorded"
+          },
+          "400": {
+            "description": "Not one emoji, or not an agent's line",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown group or line",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/groups/{id}/messages": {
       "post": {
         "tags": [
@@ -8342,7 +8418,7 @@
           },
           {
             "type": "object",
-            "description": "An agent offers the operator a slash command (`add_command` tool). Its prompt is later\nsent in the operator's name, so Auto mode never skips this card.",
+            "description": "An agent offers the operator a slash command (`add_command` tool), or a change to one\n(`update_command`). Its prompt is later sent in the operator's name, so Auto mode never\nskips this card.",
             "required": [
               "name",
               "description",
@@ -8366,6 +8442,13 @@
               },
               "requester": {
                 "$ref": "#/components/schemas/AgentId"
+              },
+              "replaces": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The command it changes, by name; `null`: a new one."
               },
               "kind": {
                 "type": "string",
@@ -10286,6 +10369,31 @@
           }
         }
       },
+      "LineReaction": {
+        "type": "object",
+        "description": "An emoji on a group line; a newer one by the same agent (or the operator) on the same line\nreplaces the one before.",
+        "required": [
+          "line_id",
+          "emoji"
+        ],
+        "properties": {
+          "line_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The agent that reacted; `null`: the operator."
+          },
+          "emoji": {
+            "type": "string"
+          }
+        }
+      },
       "LiveMode": {
         "type": "string",
         "description": "How live speech is cut into messages.",
@@ -11451,6 +11559,7 @@
             "type": "object",
             "required": [
               "lines",
+              "reactions",
               "joinable"
             ],
             "properties": {
@@ -11460,6 +11569,13 @@
                   "$ref": "#/components/schemas/RoomLine"
                 },
                 "description": "Oldest first; the last 1000."
+              },
+              "reactions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LineReaction"
+                },
+                "description": "The agents' emoji on lines of a group chat (`react` with `line_id`), by line; a\n`line_reaction` event announces a new one."
               },
               "speaking": {
                 "oneOf": [

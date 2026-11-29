@@ -4,12 +4,13 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use ferrobot_core::{AgentId, MailMessage};
+use ferrobot_core::{AgentId, MailMessage, Sender};
 use ferrobot_store::Room;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
 use super::ApiResult;
+use super::chat::ReactionRequest;
 use super::voice::{CallView, call_text, call_view, load_enabled};
 use crate::call::MAX_CALL_AGENTS;
 use crate::error::{ApiError, ErrorBody};
@@ -173,6 +174,54 @@ pub(crate) async fn post_group_message(
         StatusCode::ACCEPTED,
         Json(state.say_in_group(&group, &body).await),
     ))
+}
+
+/// Reacts to an agent's line in the group with one emoji (a `user_line_reaction` event, kept
+/// with that agent); a new one replaces your earlier one on that line. Unlike in its chat, the
+/// agent is not told, so no turn starts outside the group's order. `GET /v1/rooms/{id}` lists it
+/// in `reactions` with `agent` null.
+#[utoipa::path(post, path = "/v1/groups/{id}/lines/{line_id}/reaction", tag = "groups",
+    params(("id" = i64, Path, description = "Group (room) id"),
+        ("line_id" = i64, Path, description = "Id of an agent's line in the group")),
+    request_body = ReactionRequest,
+    responses((status = 204, description = "Recorded"),
+        (status = 400, description = "Not one emoji, or not an agent's line", body = ErrorBody),
+        (status = 404, description = "Unknown group or line", body = ErrorBody)))]
+pub(crate) async fn react_to_line(
+    State(state): State<AppState>,
+    Path((id, line_id)): Path<(i64, i64)>,
+    Json(req): Json<ReactionRequest>,
+) -> Result<StatusCode, ApiError> {
+    let emoji = req.emoji.trim();
+    if !ferrobot_core::is_reaction(emoji) {
+        return Err(ApiError::BadRequest(
+            "emoji must be one emoji, like 👍".into(),
+        ));
+    }
+    state.store.group(id).await?;
+    let line = state.store.room_line(line_id).await?;
+    if line.room_id != id {
+        return Err(ApiError::NotFound(format!(
+            "line {line_id} is not in this group"
+        )));
+    }
+    let Sender::Agent(agent) = line.speaker else {
+        return Err(ApiError::BadRequest(
+            "only an agent's line takes your reaction".into(),
+        ));
+    };
+    if line.invited.is_some() {
+        return Err(ApiError::BadRequest(
+            "only an agent's line takes your reaction".into(),
+        ));
+    }
+    // Kept with the agent whose line it is, so it goes when that agent does.
+    state.store.get_agent(agent).await?;
+    let payload = serde_json::json!({ "room_id": id, "line_id": line_id, "emoji": emoji });
+    state
+        .record(agent, None, ferrobot_store::USER_LINE_REACTION, payload)
+        .await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Calls the group: every member joins a voice call whose room is the group, so its lines land
