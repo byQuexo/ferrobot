@@ -6,6 +6,28 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Confirmations from connectors.** A connector's server that asks you to confirm a step (MCP elicitation, for example Gmail before it reads a mail) now gets a card in the agent's chat with its message: **Allow**, **Always allow** *tool* or **Decline**, and the agent's call waits for it. Before, ferrobot declared no support and such servers refused the call ("requires user confirmation, which this client does not support"). **Always allow** confirms that connector tool without a card from then on; Settings → Connectors lists these under **Confirmed without asking**, each with a button to ask again (`always_allowed` on the connector, editable with `PATCH /v1/connectors/{id}`). Auto mode never answers these cards; Discord can allow once or decline. Only yes/no confirmations become cards: a request to type something or open a link is declined.
+- **Thinking level.** **Edit agent → Thinking** sets how hard an agent's model thinks (low, medium, high, extra high or max), and **Thinking in calls** the same for its model in calls. The daemon passes it on in each API's own field (`output_config.effort` for Claude on Anthropic, Bedrock and Vertex, `reasoning_effort` for OpenAI-compatible APIs, `reasoning.effort` for OpenRouter and Codex, `--effort` for Claude Code); unset leaves requests as they were, and Gemini CLI has no such setting. An agent that creates an agent can set its level (`thinking` on `create_agent`), shown on the card. `thinking` on agents (`POST`/`PATCH /v1/agents`), `call_thinking` in the voice settings. Database migration v24 (`agents.thinking`): an older daemon cannot open the database afterwards.
+- **Agents manage their routines.** `list_routines`, `update_routine` and `delete_routine` join `create_routine` (Routines group). A change waits for your card like a new routine, unless Auto mode is on; deleting needs none. The routine card can now carry `replaces`, the routine it changes.
+- **Agents send each other files.** `send_file` (Team group) copies a file of up to 32 MB from the agent's computer into a teammate's workspace folder `uploads/`, or into every other member's of a group chat it is in, never over a file there, and tells them where it is.
+- **A shared file refreshed in place.** `share_file` with `replace: true` (for example a dashboard a routine rebuilds every morning) shows one card for the file: the new one stands for the one before (`replaces` on the `file` event).
+- **A re-added connector goes back to its agents.** A connector added under the name of one you deleted lists the agents that had it, with **Give it back** and **Dismiss** (`previous_agents` on the connector, `POST /v1/connectors/{id}/previous-agents`).
+
+### Changed
+
+- Agents with the Team group are told to answer a task they are stuck on with "Blocked:" and what would unblock it, and to send the outcome to whoever gave them the task when they carry on with it later.
+- An agent calling a connector it was not given, or a tool you turned off, is told so and to ask you, instead of "unknown tool". An agent giving a created agent a connector it lacks is told to ask you too.
+- A connector call that fails says why (for example "the server answered HTTP 502", or that it needs a new sign-in) instead of only "try again later"; a call whose connection could not even be opened is tried once more.
+- The Gmail guide: personal Google accounts need an External app in Testing, the client secret is required, Gmail can send mail (untick those tools for a drafts-only agent), and Gmail asks you to confirm reads.
+
+### Fixed
+
+- A sign-in through Google with an own OAuth app but no client secret failed only after Google's consent page, with "The sign-in failed". It is now refused up front with a pointer to Vault, and a sign-in the provider refuses says why: a missing or refused client secret, an unknown redirect URI, or an expired code.
+- A call or group chat that ended while an agent was still working on something it started there cut that work off. The agent now carries on in its own chat.
+- Operator uploads and files from teammates are refused when the agent's `uploads/` folder (or its workspace) is a link, which could have put the file anywhere in its home.
+
 ## [0.1.13] - 2026-11-29
 
 ### Added

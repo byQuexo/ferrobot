@@ -42,6 +42,22 @@ Good to know:
 - A provider that agents still use cannot be deleted (`409`).
 - Agents created by an agent inherit its provider and model.
 
+## Thinking level
+
+**Edit agent → Thinking** sets how hard the agent's model thinks: **Low**,
+**Medium**, **High**, **Extra high** or **Max**, or the provider's default.
+ferrobot passes it on as the API's own effort setting: `output_config.effort`
+for Claude (Anthropic, Bedrock, Vertex), `reasoning_effort` for OpenAI-compatible
+APIs, `reasoning.effort` for OpenRouter and Codex, and `--effort` for Claude
+Code. Higher levels cost more and take longer.
+
+- Which levels a model takes depends on the model. If its turns fail after a
+  change, pick a lower level or the default.
+- Gemini CLI has no such setting.
+- The model in calls has its own level (see [[Voice and calls|Voice-and-Calls]]).
+- An agent that creates an agent can set the new agent's level; the card
+  shows it.
+
 ## How keys are kept
 
 - Keys are stored in the OS keychain of the daemon's computer (macOS
@@ -215,7 +231,8 @@ that no key reaches the sandbox env, files or logs.
 | `codex` | Only against Ollama's Responses API. No OpenAI key used; a real ChatGPT sign-in was never tried, and whether ChatGPT's backend accepts these requests is unverified. |
 | `gemini_cli` | No: a fake Gemini API only. |
 | `claude_code` | Yes, on macOS with Claude Code 2.1.330 and a claude.ai login: greeting, `bash`, `write_file`, `read_file` and `remember` in a Docker sandbox, a resumed session and a stopped turn. Windows never. |
-| `openai`, `gemini`, `openrouter` | No: fake upstreams only. Gemini's endpoint with these tool schemas is untested. |
+| `openrouter` | Yes: in daily use since November 2026, with prompt caching and sticky routing. |
+| `openai`, `gemini` | No: fake upstreams only. Gemini's endpoint with these tool schemas is untested. |
 | `bedrock`, `vertex` | No: request shapes were checked by capturing the Claude SDK's requests against a local server. No AWS or GCP call. |
 
 The provider dialogs were checked in a browser against a real daemon, not in

@@ -8821,14 +8821,14 @@ async fn agents_send_files_to_teammates_and_refresh_files_they_shared() {
     let sent = call(
         &as_ann,
         "send_file",
-        json!({"to": "@bob", "path": "maildash/build.py"}),
+        json!({"to": "@bob", "path": "reports/build.py"}),
     )
     .await;
     assert_eq!(
         sent["sent"],
         json!([{"agent": "bob", "path": "uploads/build.py"}])
     );
-    let size = "content of /home/node/workspace/maildash/build.py".len();
+    let size = "content of /home/node/workspace/reports/build.py".len();
     assert_eq!(
         delivered(),
         [("/home/node/workspace/uploads/build.py".to_owned(), size)]

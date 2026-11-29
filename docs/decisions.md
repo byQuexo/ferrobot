@@ -1797,3 +1797,38 @@ A review of the release before it shipped changed these decisions:
   set them refuses the runner through the old-runner path (held 30 s, one notice); failing to
   lift them only logs. Operator-configured installs and the default skills run at provisioning,
   before the first hello.
+
+## Bug report: connectors, routines, files, thinking level (2026-11-29)
+
+- **Connector confirmations** (MCP elicitation): Gmail's server refused reads because ferrobot
+  declared no elicitation support. The daemon's client now declares form elicitation; each
+  session belongs to one agent and connector, so a request becomes an approval card in that
+  agent's chat. Only yes/no forms (no fields, booleans, fields with a default) become cards: a
+  field to type in could ask for a key, which no card does, and URL mode is declined.
+  Auto mode never answers them (the server asks for a person); Discord allows once or declines.
+- **Always allow** is per connector and tool (Tim chose that over per connector, so sending
+  tools still ask), for every agent, kept in the `connector_always` setting and dropped with the
+  connector. The tool is named only when every call running in the session is of one tool;
+  otherwise the card offers no "always". The approval channel now carries the chosen values, so
+  the waiting call can tell Always from Allow. A call waiting on a card does not time out: its
+  120 s start again once the card is decided.
+- **Retries**: rmcp already re-initializes a session the server expired (HTTP 404). A call is
+  sent again only when its connection could not be opened at all (`is_connect`), the one case
+  where the tool cannot have run; a 5xx or a dropped stream is never resent, since Gmail's tools
+  include sending mail. The daemon log on Tim's Mac no longer held the report's failures.
+- **Re-added connectors**: deleting one remembers its agents by name (`connector_removed`); a new
+  connector of that name offers to give it back. Not automatic: the new one may be another server.
+- **Thinking level**: one enum (`low` to `max`) passed through as each API's own effort field by
+  the model proxy, plus `--effort` for Claude Code. No per-model clamping: every provider says
+  the levels depend on the model, and a stale model table would refuse valid levels. Unset leaves
+  the request untouched. The call model has its own level; in a call with a call model, only that
+  one applies. An agent's created agent may get any level (cost, not security), shown on the card.
+- **Files between agents** go into the recipient's `uploads/` under a fresh name, like the
+  operator's uploads; both now refuse a linked `workspace` or `uploads/`, which could otherwise put
+  a file into a harness's settings folder. A check-then-write race remains (best effort).
+- **Shared file in place**: a new `file` event with `replaces`, hidden-card logic in the app,
+  like reactions; no event is edited or deleted.
+- **Work cut off by a call's end**: only a turn that had used a tool gets a "carry on" message in
+  its chat; a turn that was only talking does not.
+- Not built from the report: live connector data in shared pages (a page calling connector tools
+  is a way out for data), and the agents' feature requests, listed for Tim instead.

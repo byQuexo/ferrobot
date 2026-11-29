@@ -10,12 +10,12 @@ switch some off.
 
 | Group | What it allows |
 | --- | --- |
-| Team | Message teammates, give them tasks, and call them without you |
+| Team | Message teammates, give them tasks, send them files, and call them without you |
 | Memory | Remember and recall notes |
 | Operator | Ask you questions, share files, react to your messages, bring teammates into calls, post to its Discord channel, read the guides, offer you slash commands |
 | Create agents | Ask to create new agents |
 | Add connectors | Ask you to add connectors |
-| Routines | Set up its own routines |
+| Routines | Set up, change and delete its own routines |
 | Shell | Run commands and every CLI on its computer |
 | Files | Read and edit files |
 | Web | Fetch pages and search the web |
@@ -124,10 +124,14 @@ Without Auto mode, these requests show you a card first:
   connectors, so nothing is approved unseen. Click **Approve** or
   **Decline**. The agent's tool call waits for your answer for up to 5
   minutes (`FERROBOT_APPROVAL_TIMEOUT`, 300 s); no answer counts as declined.
-- **Create a routine** (`create_routine`): the same rule, but the agent does
-  not wait. A message tells it whether you approved.
+- **Create or change a routine** (`create_routine`, `update_routine`): the
+  same rule, but the agent does not wait. A message tells it whether you
+  approved.
 - **Add a connector** (`add_connector`): always a card, Auto mode or not. It
   never asks for a key: a token goes in Vault, where you type it yourself.
+- **A connector's confirmation**: when a connector's server asks you to confirm
+  a step, always a card, Auto mode or not, unless you chose **Always allow**
+  for that tool. See [[Connectors and OAuth|Connectors-and-OAuth]].
 - **Add a slash command** (`add_command`): always a card, Auto mode or not,
   with the command's full prompt, since it is later sent in your name. The
   agent does not wait; a message tells it whether you added it. The card

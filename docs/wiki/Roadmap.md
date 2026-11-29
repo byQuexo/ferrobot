@@ -15,8 +15,8 @@ In rough order. Nothing here has a date.
    Vertex AI have only run against fakes, and Codex has never used a real
    ChatGPT sign-in. Each gets a real turn, and fixes where the real API
    differs.
-3. **Windows and updates.** More testing of the Windows app (installer,
-   Credential Manager, Codex), and a release with signed update files, so the
+3. **Windows and updates.** More testing of the Windows app (Credential
+   Manager, Codex), and a release with signed update files, so the
    in-app updater runs against a real release for the first time.
 4. **Computer use.** Each agent's computer gets a screen: a virtual desktop
    with a browser inside the sandbox, tools to look at it and click and type,
@@ -84,7 +84,8 @@ In rough order. Nothing here has a date.
    only in calls, a setting for the pause that ends your turn, and calls
    among agents without you, with a pop-up to join. **Done** in 0.1.11:
    a model per agent for calls, the pause setting, and calls among agents
-   (`call_agents`) with a pop-up to join. Reasoning settings per call: open.
+   (`call_agents`) with a pop-up to join. **Done since:** a thinking level per
+   agent and for its call model.
 10. **Development builds.** A stable signature for development builds, so
     macOS stops asking for keychain access after every rebuild.
 11. **Run in the cloud.** ferrobot on a server around the clock, reachable
@@ -92,7 +93,13 @@ In rough order. Nothing here has a date.
     daemon serving the web UI, a server package, then a guest channel through
     the runner and sandbox backends for AWS Lambda MicroVMs and Firecracker on
     EC2. Plan: [docs/plans/cloud.md](../blob/main/docs/plans/cloud.md).
-12. **Later.** Moving warm agents to cold sleep under memory pressure (F4d), a
+12. **Screen sharing in calls.** In a voice call you share a window or your
+    whole screen and the agents in the call can look at it: a
+    `view_shared_screen` tool takes one frame when asked, not a stream. Only
+    you start it, with a clear sharing sign and one click to stop; nothing is
+    recorded and frames are dropped when the call ends. Needs agents that can
+    see images first.
+13. **Later.** Moving warm agents to cold sleep under memory pressure (F4d), a
     native macOS app on the same `/v1` API, and optional self-hosted
     S3-compatible storage. New ideas go on [[Ideas]] first.
 
@@ -151,7 +158,7 @@ tested against fakes on a machine without KVM.
 
 | Phase | Status | Notes |
 | --- | --- | --- |
-| v0.1.0 | done | Desktop downloads for macOS (universal) and Windows (x64) that bundle the daemon; the Windows installer has had little testing. |
+| v0.1.0 | done | Desktop downloads for macOS (universal) and Windows (x64) that bundle the daemon. |
 | v0.1.1 | done | Codex setup help, key links per provider, and the reason under a message that was not delivered. |
 | v0.1.2 | done | The first-run setup shows the ChatGPT sign-in for Codex once. |
 | v0.1.3 | done | Opt-in Claude Code (your own login): your own claude CLI and subscription, on the host. |

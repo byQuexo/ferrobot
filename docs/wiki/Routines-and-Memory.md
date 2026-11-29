@@ -23,9 +23,10 @@ runs. A run missed while the daemon was down fires once when it is back.
 ### Routines an agent makes
 
 An agent with the **Routines** tool can set up routines for itself
-(`create_routine`). Unless Auto mode is on, you get a card to approve it
-first; the agent hears back by message. See
-[[Tools and permissions|Tools-and-Permissions]].
+(`create_routine`), list them (`list_routines`), change one (`update_routine`)
+and delete one (`delete_routine`). Unless Auto mode is on, you get a card to
+approve a new or changed routine first; the agent hears back by message.
+Deleting needs no card. See [[Tools and permissions|Tools-and-Permissions]].
 
 ## Memory
 

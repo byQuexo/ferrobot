@@ -70,6 +70,27 @@ connector. Changes apply from the agent's next turn.
   read tools of GitHub; the daemon leaves the others out of their tool list
   and refuses calls to them. For a different set per agent, add the server a
   second time under another name.
+- **Deleted and added again:** a connector added under the name of one you
+  deleted shows which agents had the old one, with **Give it back** (and
+  **Dismiss**).
+- An agent calling a connector it was not given, or a tool you turned off,
+  gets an error that tells it to ask you, so it can say what to switch on.
+
+## Confirmations
+
+Some servers ask you to confirm a step before they do it, for example Gmail
+before it reads a mail. ferrobot shows each request as a card in the agent's
+chat, with the server's message: **Allow**, **Always allow** *tool* and
+**Decline**. The agent's call waits for your answer, at most 5 minutes.
+
+- **Always allow** confirms that tool of that connector from now on, for every
+  agent, without a card. The connector's row lists these under **Confirmed
+  without asking**; the × on one asks again. Deleting the connector forgets
+  them.
+- Auto mode never answers these cards: the server asks for you. From Discord
+  you can allow once or decline, not always allow.
+- Only yes/no confirmations become cards. A server that wants you to type
+  something or open a link is declined.
 
 ## Own OAuth app
 
@@ -97,7 +118,10 @@ so add the secret after saving.
 Gmail's official MCP server is `https://gmailmcp.googleapis.com/mcp/v1`. It is
 in Developer Preview: your Google Workspace account must be in the Google
 Workspace Developer Preview Program. Its tools search and read mail, manage
-labels and write drafts. It cannot send mail.
+labels and write drafts, and some send, reply or forward mail. For an agent
+that should only draft, untick the sending tools with the connector's list
+button. Gmail asks you to confirm reads: see **Confirmations** above, and use
+**Always allow** for the read tools a routine needs.
 
 No Google Cloud project, or not in the preview program? See **Example: Gmail
 through Zapier** below.
@@ -112,8 +136,11 @@ In the Google Cloud console:
 2. Enable the **Gmail API** (`gmail.googleapis.com`) and the **Gmail MCP
    API** (`gmailmcp.googleapis.com`).
 3. Set up the consent screen under **Google Auth Platform → Branding** and
-   **Audience**. Choose **Internal**, or **External** and add yourself as a
-   test user.
+   **Audience**. **Internal** is only offered for projects in a Google
+   Workspace organization. With a personal Google account choose
+   **External**, keep it in **Testing** and add yourself as a test user,
+   or Google answers "Access blocked". The `127.0.0.1` redirect needs no
+   domain verification.
 4. Under **Data Access**, add these scopes:
    - `https://www.googleapis.com/auth/gmail.readonly`
    - `https://www.googleapis.com/auth/gmail.compose`
@@ -131,14 +158,20 @@ In ferrobot:
    client ID and click **Add connector**. Without a catalog card, use **Add
    a custom connector** with the name `gmail`, the URL above and those values.
 2. On the gmail card, click **Add it in Vault** (or open **Vault**) and add
-   the **OAuth client secret** of gmail.
+   the **OAuth client secret** of gmail. Google needs it: without it ferrobot
+   does not start the sign-in.
 3. Back in **Settings → Connectors**, click **Sign in to gmail** (the sign-in
    button on its row), sign in with Google and allow access. The row turns
    **connected**.
 4. Give `gmail` to an agent in its **Edit agent** dialog.
 
 Added Gmail before creating the app? Delete its row and add it again with
-the client ID.
+the client ID, then add the client secret in Vault again (deleting a connector
+removes it) and click **Give it back** for the agents that had it.
+
+A sign-in that Google refuses says why in ferrobot's words: a missing or
+refused client secret, a redirect URI the app does not know, or a code that
+expired.
 
 ## Example: Gmail through Zapier
 
@@ -161,8 +194,9 @@ page. Sending is only possible when you added a send action.
 
 ## What has been tested
 
-Connector tokens, OAuth and the approval card run in the daemon and are
-covered by its tests against fake servers. Not every catalog server has been
+Connector tokens, OAuth, the approval card and confirmations run in the daemon
+and are covered by its tests against fake servers; Gmail's own confirmation
+requests have not been tried with a real account yet. Not every catalog server has been
 tried with a real account, and the Gmail steps follow Google's Developer
 Preview, which may change. Gmail through Zapier has not been tried with a
 real account yet.
