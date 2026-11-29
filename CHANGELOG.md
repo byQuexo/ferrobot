@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-11-29
+
 ### Added
 
 - **Confirmations from connectors.** A connector's server that asks you to confirm a step (MCP elicitation, for example Gmail before it reads a mail) now gets a card in the agent's chat with its message: **Allow**, **Always allow** *tool* or **Decline**, and the agent's call waits for it. Before, ferrobot declared no support and such servers refused the call ("requires user confirmation, which this client does not support"). **Always allow** confirms that connector tool without a card from then on; Settings → Connectors lists these under **Confirmed without asking**, each with a button to ask again (`always_allowed` on the connector, editable with `PATCH /v1/connectors/{id}`). Auto mode never answers these cards; Discord can allow once or decline. Only yes/no confirmations become cards: a request to type something or open a link is declined.
@@ -551,7 +553,8 @@ First public release.
   allowlist per API family, no redirects, header allowlists both ways, agent
   tokens blanked in committed images.
 
-[Unreleased]: https://github.com/byQuexo/ferrobot/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/byQuexo/ferrobot/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/byQuexo/ferrobot/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/byQuexo/ferrobot/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/byQuexo/ferrobot/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/byQuexo/ferrobot/compare/v0.1.10...v0.1.11
