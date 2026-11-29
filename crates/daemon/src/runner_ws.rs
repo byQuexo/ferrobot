@@ -188,15 +188,23 @@ where
             return None;
         }
     };
-    if protocol >= PROTOCOL_VERSION || fits_old_runner(&agent.tools) {
-        state.hub.set_refused(id, false);
-        return Some(agent);
-    }
+    let reason = if protocol >= PROTOCOL_VERSION || fits_old_runner(&agent.tools) {
+        // No turn before the computer's network rules are in place.
+        match crate::isolation::apply(state, &agent).await {
+            Ok(()) => {
+                state.hub.set_refused(id, false);
+                return Some(agent);
+            }
+            Err(why) => format!("Offline: {why}"),
+        }
+    } else {
+        "Offline: its computer runs an older runner that cannot turn off shell, files or web. \
+         Rebuild the runner image, then save its tools again."
+            .to_owned()
+    };
     state.hub.unregister(id, conn_id);
-    tracing::warn!(agent = %agent.name, "runner too old for the agent's tools, refused");
+    tracing::warn!(agent = %agent.name, %reason, "runner refused");
     if state.hub.set_refused(id, true) {
-        let reason = "Offline: its computer runs an older runner that cannot turn off shell, \
-            files or web. Rebuild the runner image, then save its tools again.";
         state
             .record(id, None, "runner_refused", json!({ "reason": reason }))
             .await;

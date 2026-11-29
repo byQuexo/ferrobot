@@ -12,9 +12,9 @@ use bollard::models::{ContainerCreateBody, ContainerInspectResponse, ExecConfig,
 use bollard::query_parameters::{
     BuildImageOptionsBuilder, CommitContainerOptionsBuilder, CreateContainerOptionsBuilder,
     CreateImageOptionsBuilder, DownloadFromContainerOptionsBuilder, ImportImageOptionsBuilder,
-    InspectContainerOptions, ListImagesOptionsBuilder, RemoveContainerOptionsBuilder,
-    RemoveImageOptions, RemoveImageOptionsBuilder, RemoveVolumeOptions,
-    StopContainerOptionsBuilder, UploadToContainerOptionsBuilder,
+    InspectContainerOptions, ListImagesOptionsBuilder, LogsOptionsBuilder,
+    RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveImageOptionsBuilder,
+    RemoveVolumeOptions, StopContainerOptionsBuilder, UploadToContainerOptionsBuilder,
 };
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
@@ -31,6 +31,9 @@ const KIND: &str = "docker";
 /// How often `prefetch_image` looks for an engine that is not up yet.
 const PREFETCH_RETRY: std::time::Duration = std::time::Duration::from_secs(15);
 const LABEL_MANAGED: &str = "dev.ferrobot.managed";
+/// On the short-lived containers that set an agent computer's network rules.
+const LABEL_HELPER: &str = "dev.ferrobot.helper";
+const ISOLATE: &str = include_str!("isolate.sh");
 /// Image repository for archived sandboxes (separate from snapshots).
 const ARCHIVE_REPO: &str = "ferrobot-archive";
 const TOKEN_VAR: &str = "FERROBOT_AGENT_TOKEN";
@@ -530,6 +533,37 @@ impl DockerBackend {
                     .await?
                     .id
                     .ok_or_else(|| SandboxError::Other("container without id".into()))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Runs a helper container to its end; a failure carries its output.
+    async fn run_helper(&self, id: &str) -> Result<(), SandboxError> {
+        self.docker().start_container(id, None).await?;
+        match self
+            .docker()
+            .wait_container(id, None)
+            .try_collect::<Vec<_>>()
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(bollard::errors::Error::DockerContainerWaitError { code, .. }) => {
+                let options = LogsOptionsBuilder::default()
+                    .stdout(true)
+                    .stderr(true)
+                    .build();
+                let output: Vec<_> = self
+                    .docker()
+                    .logs(id, Some(options))
+                    .try_collect()
+                    .await
+                    .unwrap_or_default();
+                let output: String = output.iter().map(ToString::to_string).collect();
+                Err(SandboxError::Other(format!(
+                    "the network rules failed (exit {code}): {}",
+                    output.trim()
+                )))
             }
             Err(e) => Err(e.into()),
         }
@@ -1037,6 +1071,57 @@ impl SandboxBackend for DockerBackend {
 
     async fn wake(&self, sandbox: &SandboxHandle) -> Result<(), SandboxError> {
         self.ensure_started(sandbox.id_for(KIND)?).await
+    }
+
+    fn isolates(&self) -> bool {
+        true
+    }
+
+    async fn isolate(
+        &self,
+        sandbox: &SandboxHandle,
+        on: bool,
+        daemon: (&str, u16),
+        image: Option<&str>,
+    ) -> Result<(), SandboxError> {
+        let id = sandbox.id_for(KIND)?;
+        let mode = if on { "on" } else { "off" };
+        // Shares only the computer's network; root with NET_ADMIN, which the computer never has.
+        let body = ContainerCreateBody {
+            image: Some(image.unwrap_or(&self.config.image).to_owned()),
+            user: Some("root".into()),
+            entrypoint: Some(vec![
+                "sh".into(),
+                "-c".into(),
+                ISOLATE.into(),
+                "isolate".into(),
+            ]),
+            cmd: Some(vec![mode.into(), daemon.0.into(), daemon.1.to_string()]),
+            labels: Some(HashMap::from([(LABEL_HELPER.into(), "isolate".into())])),
+            host_config: Some(HostConfig {
+                network_mode: Some(format!("container:{id}")),
+                cap_drop: Some(vec!["ALL".into()]),
+                cap_add: Some(vec!["NET_ADMIN".into()]),
+                security_opt: Some(vec!["no-new-privileges".into()]),
+                ..HostConfig::default()
+            }),
+            ..ContainerCreateBody::default()
+        };
+        let helper = self
+            .docker()
+            .create_container(
+                None::<bollard::query_parameters::CreateContainerOptions>,
+                body,
+            )
+            .await
+            .map_err(|e| not_found_or(e, id))?
+            .id;
+        let outcome = self.run_helper(&helper).await;
+        let options = RemoveContainerOptionsBuilder::default().force(true).build();
+        if let Err(e) = self.docker().remove_container(&helper, Some(options)).await {
+            tracing::warn!(container = %helper, error = %e, "cannot remove a network helper");
+        }
+        outcome
     }
 
     async fn sleep(

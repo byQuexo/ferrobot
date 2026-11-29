@@ -8,7 +8,7 @@ PORT=${FERROBOT_SMOKE_PORT:-7878}
 AGENT_PORT=${FERROBOT_SMOKE_AGENT_PORT:-7879}
 API=http://127.0.0.1:$PORT
 DATA=$(mktemp -d)
-BIN=target/debug/ferrobotd
+BIN=${CARGO_TARGET_DIR:-target}/debug/ferrobotd
 IDLE=${FERROBOT_SMOKE_IDLE:-4}
 cargo build -q -p ferrobot-daemon
 

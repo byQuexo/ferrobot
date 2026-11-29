@@ -15,8 +15,8 @@ use serde_json::json;
 
 use crate::{AppState, UiEvent, lifecycle};
 
-/// Largest file an agent can share.
-pub const MAX_SHARE_BYTES: usize = 10 * 1024 * 1024;
+/// Largest file an agent can share: all a computer's file read returns.
+pub const MAX_SHARE_BYTES: usize = ferrobot_sandbox::MAX_FILE_BYTES;
 
 /// How long a file link works; the app asks for a fresh one when opening.
 pub const LINK_TTL: Duration = Duration::from_secs(30 * 60);

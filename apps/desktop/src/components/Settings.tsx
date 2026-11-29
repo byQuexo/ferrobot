@@ -195,6 +195,21 @@ function AgentSettings(): JSX.Element | null {
           stay protected.
         </span>
       </span>
+      <span class="field">
+        <span class="field-row">
+          Keep agents off this computer
+          <Switch
+            checked={!settings.host_access}
+            label="Keep agents off this computer"
+            onChange={(v) => void save({ host_access: !v })}
+          />
+        </span>
+        <span class="hint">
+          Agents’ computers reach the internet and ferrobot, but not services on this computer or
+          your local network. Turn it off to let them use a server you run here. Agents are told
+          which.
+        </span>
+      </span>
       <label>
         Names for new agents
         <input

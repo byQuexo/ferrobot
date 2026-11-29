@@ -96,7 +96,7 @@ export function contextBreakdown(ctx: AgentContext | null): ContextBreakdown | n
       rows: [],
       tools: [],
       note: ctx.compact
-        ? "The breakdown comes from Claude Code a moment after each turn, or measure it now."
+        ? "No breakdown yet: it comes a moment after each turn."
         : "The breakdown comes with the agent’s next model call through ferrobot.",
       measurable: ctx.compact,
     };

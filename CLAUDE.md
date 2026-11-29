@@ -69,7 +69,9 @@ Principles:
   `cargo check -p ferrobot-core -p ferrobot-store -p ferrobot-sandbox`.
 - **Desktop is thin**: no business logic in Tauri (there are no Tauri
   commands); the shell only starts the bundled `ferrobotd` (release builds,
-  when nothing answers on 127.0.0.1:7878) and injects the operator token. The
+  when nothing answers on 127.0.0.1:7878, or after stopping its own `ferrobotd`
+  of another version, which an update can leave running) and injects the
+  operator token. The
   UI does everything through the `/v1` API and the `/v1/ws` event stream;
   the one exception is the updater and process plugins (app update, relaunch).
   Generated API types live in `apps/desktop/src/generated/`.
@@ -100,7 +102,8 @@ Principles:
   `measure_now`) or, for proxied calls, the request's system
   prompt, tools and messages by size, scaled to the reported input tokens (sizes only, in memory).
 - `crates/daemon/src/api/providers.rs`, `secrets.rs` — model providers and
-  their keychain-stored keys; `crates/core/src/provider.rs` — provider kinds.
+  their keychain-stored keys (on macOS all secrets in one item, `all-secrets`, so an update asks
+  once); `crates/core/src/provider.rs` — provider kinds.
 - `crates/daemon/src/codex.rs` — host-side `codex app-server`: ChatGPT
   sign-in and tokens for `codex` providers (`auth.json` in the keychain,
   a private temp `CODEX_HOME` per run; tokens never enter a sandbox).
@@ -180,6 +183,10 @@ Principles:
   `/v1/agents/{id}/goal`.
   `api/commands.rs` — the operator's slash commands (`commands` setting) and the
   `add_command` card; the app expands them (`apps/desktop/src/lib/commands.ts`).
+- `crates/daemon/src/isolation.rs` — keeps agents' computers off this computer and its local network
+  unless `host_access` (Settings → Agents) allows it: the backend's `isolate` (Docker: a helper
+  container with `NET_ADMIN` sharing only the computer's network runs `crates/sandbox/src/isolate.sh`,
+  atomic `iptables-restore`) on every runner hello and on a change; the agent's note says which.
 - `crates/daemon/src/stop.rs` — the operator's Stop (`interrupt?chain=true`): the agent's turn,
   the turns of agents working on messages from that chain, and agent messages queued among them.
 - `crates/daemon/src/desktop.rs`, `api/desktop.rs` — the agent's desktop: its
@@ -353,6 +360,10 @@ daemon, `docker ps -a` must be empty of ferrobot containers.
   CLI account (`desktop::check_provider` on provider changes, `check_account_agents` in `put_cli`).
   The screen route stays inside the `/v1` auth layer, and nothing in a sandbox listens on a port
   for it.
+- **Computers are kept off this computer by default.** Unless the operator turns on `host_access`,
+  no runner gets its welcome before its computer's rules are set (`runner_ws::admit`; refused if
+  they cannot be), so no turn reaches this computer's services, the private networks or other
+  agents' computers; the computer never gets `NET_ADMIN` itself. Unreadable settings count as off.
 - **Per-agent tokens** on `/runner/ws`, `/mcp`, `/model`, `/host/claude-code/turn`. An agent can only act
   as itself (MCP tools read the caller from the token). Only hashes are stored.
 - **`create_agent` needs operator approval unless Auto mode is on**: an

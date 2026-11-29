@@ -21,13 +21,21 @@ returns "not implemented", and `--backend` does not offer it.
 - Containers reach the daemon's agent API at `host.docker.internal`, so start
   the daemon with `--agent-listen 0.0.0.0:7879`. Every request there needs
   the agent's own token.
-- **Agents can reach your computer's own services.** On Docker Desktop
-  (macOS and Windows) `host.docker.internal` leads to this computer's
-  `localhost`, so every agent can connect to anything listening there:
-  ferrobot's own UI listener (every route but `/v1/health` still needs your
-  token), a local model server, development databases or debug ports. They
-  can also reach your local network. Don't run services without a password
-  on this computer while agents run, or bind them to another address.
+- **Agents are kept off your computer and network** (Settings → Agents →
+  Keep agents off this computer, on by default). On Docker Desktop
+  `host.docker.internal` leads to this computer's `localhost`; with the
+  setting on, a computer reaches only the internet, ferrobot's agent API and
+  DNS, not this computer's services (a local model server, databases, debug
+  ports), the private networks (`10/8`, `172.16/12`, `192.168/16`,
+  `169.254/16`, `100.64/10`, IPv6 `fc00::/7` and `fe80::/10`) or the other
+  agents' computers. A computer reachable through a public IPv4 or global
+  IPv6 address is not blocked. The rules are set from outside the container,
+  by a short-lived helper with `NET_ADMIN` that shares only its network,
+  whenever its runner connects and when you change the setting; the agent's
+  computer itself cannot change them. If they cannot be set, its runner is
+  refused. Turned off, agents can reach everything listening here, ferrobot's
+  UI listener too (every route but `/v1/health` still needs your token).
+  Agents are told which it is.
 - Crashed containers are restarted by the supervisor.
 - Snapshots (root filesystem image plus a home archive) can be taken,
   restored and deleted.

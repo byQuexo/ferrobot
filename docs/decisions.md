@@ -1745,3 +1745,55 @@ A review of the release before it shipped changed these decisions:
 - **Agent-made commands always need a card.** A command's prompt is later sent in the operator's
   name, so `add_command` shows the full prompt and Auto mode never skips it; the card stays out of
   Discord. A name taken while the card waits blocks Approve with `409` and leaves the card open.
+
+## A daemon left over from an update (2026-11-28)
+
+- After Settings → Update and restart from 0.1.11 to 0.1.12, the 0.1.11 daemon kept running and
+  the new app used it (it starts its own only when nothing answers on 7878). Tauri clears the
+  app's resources, and so stops its own daemon, on quit and on the updater's restart, so the old
+  app most likely ended without that cleanup; the exact cause is not known.
+- At start, the shell compares the version in `/v1/health` with its own. On a mismatch it asks
+  the system which process listens on the port (`lsof` and `ps` on macOS, `Get-NetTCPConnection`
+  on Windows) and stops it only when its executable is the app's own `ferrobotd`; then it starts
+  its own. A daemon started another way (a source build, another install) is never stopped:
+  Tim picked a banner for those over a shutdown route, which would have stopped one started on
+  purpose. The shell passes its version to the UI (`__FERROBOT_SHELL__.version`) for the banner.
+
+## One keychain item on macOS (2026-11-28)
+
+- macOS asks for every keychain item whose access list does not name the reading program, and
+  each unsigned build is a new program to it, so every update asked once per stored secret. Tim
+  asked for one prompt, with Touch ID if possible.
+- On macOS all secrets now share one item (service `ferrobot`, account `all-secrets`, a JSON
+  map), read and written back under one lock. A secret an older daemon kept in its own item moves
+  in the first time it is read, and its own item is deleted; a write or delete also removes such
+  an item, so a stale copy cannot come back. Windows keeps one item per secret: Credential Manager
+  caps one at about 2.5 KB, which the Codex sign-in alone exceeds, and it does not prompt. Linux
+  keeps them too.
+- No Touch ID: the prompt of the login keychain takes only the password. Touch ID needs the data
+  protection keychain with a user-presence access control, which needs a signed app with a team
+  ID and a keychain entitlement. A stable signature (Developer ID) would also end the prompt after
+  updates altogether.
+
+## Agents' computers kept off this computer (2026-11-29)
+
+- On Docker Desktop `host.docker.internal` leads to this computer's `localhost`, and the private
+  networks were reachable too: a known limit since 0.1.11. Tim wanted it closed by default but
+  as a setting, since an agent using a server on the Mac can be useful, and agents told which.
+- `host_access` (false by default) in the general settings. The rules live in the computer's
+  network namespace, set by a helper container that shares only that namespace, as root with
+  `NET_ADMIN` and every other capability dropped; the computer itself runs as `node` without
+  capabilities, so it cannot undo them. The helper runs the daemon's current image, not the
+  computer's: one restored from an older snapshot has no `iptables`.
+- Allowed: loopback, the daemon's agent port on its host, the DNS servers in `resolv.conf`.
+  Rejected: the rest of that host (IPv4 and IPv6), the private IPv4 ranges, IPv6 ULA and
+  link-local; so agents' computers also no longer reach each other. A public address of this
+  computer is not covered.
+- `iptables-restore --noflush` replaces the chain in one step: flushing and re-adding would leave
+  a gap on every re-apply. One change at a time per computer.
+- When: on every runner hello, before the welcome, which every container start, recreate and
+  daemon restart leads to (a restart loses the rules, a warm sleep keeps them); and at once for
+  running and paused computers when the setting changes, with the agents told again. Failing to
+  set them refuses the runner through the old-runner path (held 30 s, one notice); failing to
+  lift them only logs. Operator-configured installs and the default skills run at provisioning,
+  before the first hello.

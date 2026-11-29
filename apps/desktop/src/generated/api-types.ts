@@ -218,6 +218,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A file from the agent's computer as a download, at most 32 MiB (operator only, loopback
+         *     API). Wakes the computer if it sleeps.
+         */
+        get: operations["download"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{id}/events": {
         parameters: {
             query?: never;
@@ -2652,6 +2672,12 @@ export interface components {
              * @default null
              */
             agent_names: string | null;
+            /**
+             * @description Agents' computers may reach services on this computer and its local network. Off by
+             *     default: they reach the internet and ferrobot only. Docker only; agents are told which.
+             * @default false
+             */
+            host_access: boolean;
         };
         GroupMessage: {
             /**
@@ -3120,6 +3146,8 @@ export interface components {
         QuestionCard: {
             /** @description Optional heading. */
             title?: string | null;
+            /** @description Optional text above the questions, e.g. a plan to approve: Markdown, up to 4000 bytes. */
+            body?: string | null;
             /** @description 1..8 questions, shown in order. */
             questions: components["schemas"]["Question"][];
         };
@@ -4700,6 +4728,77 @@ export interface operations {
                 };
             };
             /** @description Claude Code gave no report */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download: {
+        parameters: {
+            query: {
+                /** @description Absolute path of a file in the agent's computer. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description Agent id (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description Not an absolute path, or larger than 32 MiB */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing or wrong API token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unknown agent or no such file */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No sandbox */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sandbox backend error */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -9077,6 +9176,15 @@ export interface operations {
             };
             /** @description Missing or wrong API token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Saved, but a computer's network rules could not be changed */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -21,6 +21,9 @@ pub(crate) struct GeneralSettings {
     /// How agents name the agents they create, in the operator's words (e.g. "Greek gods");
     /// `null`: short role names. 1-300 characters.
     pub agent_names: Option<String>,
+    /// Agents' computers may reach services on this computer and its local network. Off by
+    /// default: they reach the internet and ferrobot only. Docker only; agents are told which.
+    pub host_access: bool,
 }
 
 const MAX_AGENT_NAMES: usize = 300;
@@ -68,7 +71,8 @@ pub(crate) async fn get_settings(State(state): State<AppState>) -> ApiResult<Gen
 #[utoipa::path(put, path = "/v1/settings", tag = "settings",
     request_body = GeneralSettings,
     responses((status = 200, body = GeneralSettings),
-        (status = 400, description = "Naming convention too long", body = crate::error::ErrorBody)))]
+        (status = 400, description = "Naming convention too long", body = crate::error::ErrorBody),
+        (status = 502, description = "Saved, but a computer's network rules could not be changed", body = crate::error::ErrorBody)))]
 pub(crate) async fn put_settings(
     State(state): State<AppState>,
     Json(mut settings): Json<GeneralSettings>,
@@ -86,9 +90,11 @@ pub(crate) async fn put_settings(
             "agent_names must be 1-{MAX_AGENT_NAMES} printable characters"
         )));
     }
-    let renamed = load(&state).await?.agent_names != settings.agent_names;
+    let before = load(&state).await?;
     save_json(&state, SETTING, &settings).await?;
-    if renamed {
+    if before.host_access != settings.host_access {
+        crate::isolation::changed(&state).await?;
+    } else if before.agent_names != settings.agent_names {
         crate::agents::reconfigure_creators(&state).await;
     }
     Ok(Json(settings))

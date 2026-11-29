@@ -10,7 +10,7 @@
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
     },
-    "version": "0.1.12"
+    "version": "0.1.13"
   },
   "servers": [
     {
@@ -1095,6 +1095,102 @@
           },
           "502": {
             "description": "Claude Code gave no report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{id}/download": {
+      "get": {
+        "tags": [
+          "sandbox"
+        ],
+        "summary": "A file from the agent's computer as a download, at most 32 MiB (operator only, loopback\nAPI). Wakes the computer if it sleeps.",
+        "operationId": "download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Agent id (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Absolute path of a file in the agent's computer.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an absolute path, or larger than 32 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown agent or no such file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No sandbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Sandbox backend error",
             "content": {
               "application/json": {
                 "schema": {
@@ -6561,6 +6657,16 @@
                 }
               }
             }
+          },
+          "502": {
+            "description": "Saved, but a computer's network rules could not be changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -9685,6 +9791,11 @@
             ],
             "description": "How agents name the agents they create, in the operator's words (e.g. \"Greek gods\");\n`null`: short role names. 1-300 characters.",
             "default": null
+          },
+          "host_access": {
+            "type": "boolean",
+            "description": "Agents' computers may reach services on this computer and its local network. Off by\ndefault: they reach the internet and ferrobot only. Docker only; agents are told which.",
+            "default": false
           }
         }
       },
@@ -10992,6 +11103,13 @@
               "null"
             ],
             "description": "Optional heading."
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional text above the questions, e.g. a plan to approve: Markdown, up to 4000 bytes."
           },
           "questions": {
             "type": "array",

@@ -6,6 +6,25 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-11-29
+
+### Added
+
+- **Download files from an agent's computer.** Opening a file in the Computer tab's Files tree now has **Download**, for a `.zip` or anything else up to 32 MB (`GET /v1/agents/{id}/download`, your token only).
+- **Agents send zips.** Agents' computers have `zip` and `unzip`, and `share_file` takes files up to 32 MB (was 10 MB): an agent sends several files or a folder as one `.zip`, which you download from its card in the chat.
+
+- **Keep agents off this computer** (Settings → Agents, on by default): agents' computers reach the internet and ferrobot but not services on this computer, your local network or each other. Turn it off to let agents use a server you run here; every agent is told which it is, so it can tell you. Docker only. The runner image now has `iptables`, which only a short-lived helper outside the agent's control runs.
+
+### Changed
+
+- On macOS, an update of the app asks for keychain access once instead of once for every stored key and token: all of them now share one keychain item. Each one moves there the first time it is used, which asks one last time for each.
+
+### Fixed
+
+- A task's plan card only pointed to a file with the plan: a card question holds 500 characters, which a longer plan does not fit. Cards have a body for longer Markdown (up to 4,000 characters, `body` on the card; Discord shows it too), and the task note asks for the numbered steps there, with the approve-or-change question below.
+- Updating the app could leave the previous version's daemon running, and the new app used it: features of the new version failed (for example **Measure now** with "Load failed") and computers on an older image kept showing "Restart to get the desktop". At start, the app now stops a daemon of another version when it is the app's own `ferrobotd` and starts its own; a daemon of another version started some other way is left running, with a banner saying which versions differ.
+- The context popover is tidier: the token count sits next to the title, Measure next to its note, and Compact now and New chat are menu rows with a one-line description each.
+
 ## [0.1.12] - 2026-11-28
 
 ### Added
@@ -505,7 +524,8 @@ First public release.
   allowlist per API family, no redirects, header allowlists both ways, agent
   tokens blanked in committed images.
 
-[Unreleased]: https://github.com/byQuexo/ferrobot/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/byQuexo/ferrobot/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/byQuexo/ferrobot/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/byQuexo/ferrobot/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/byQuexo/ferrobot/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/byQuexo/ferrobot/compare/v0.1.9...v0.1.10

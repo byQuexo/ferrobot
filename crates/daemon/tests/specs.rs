@@ -80,6 +80,7 @@ fn every_routed_path_is_documented() {
         "/v1/agents/{id}/stop",
         "/v1/agents/{id}/wake",
         "/v1/agents/{id}/exec",
+        "/v1/agents/{id}/download",
         "/v1/agents/{id}/screen",
         "/v1/agents/{id}/snapshots",
         "/v1/agents/{id}/snapshots/{sid}",
@@ -148,7 +149,7 @@ fn every_routed_path_is_documented() {
     }
     assert_eq!(
         documented.len(),
-        97,
+        98,
         "undocumented extra paths: {documented:?}"
     );
 }

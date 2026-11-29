@@ -208,39 +208,47 @@ export function ContextMeter(props: { agent: Agent }): JSX.Element {
       </button>
       {pop.open && (
         <div class="meta-pop ctx-pop" role="dialog" aria-label="Context" onKeyDown={pop.onKeyDown}>
-          <strong>{meter.title}</strong>
+          <div class="ctx-head">
+            <strong>{meter.title}</strong>
+            {meter.percent !== null && <span class="muted small">{meter.detail}</span>}
+          </div>
           {breakdown && breakdown.rows.length > 0 ? (
             <ContextParts breakdown={breakdown} />
+          ) : meter.percent !== null ? (
+            <span class="ctx-bar">
+              <span style={{ width: `${String(meter.percent)}%` }} />
+            </span>
           ) : (
-            meter.percent !== null && (
-              <span class="ctx-bar">
-                <span style={{ width: `${String(meter.percent)}%` }} />
-              </span>
-            )
+            <span class="muted small">{meter.detail}</span>
           )}
-          <span class="muted small">{meter.detail}</span>
-          {breakdown && <span class="hint">{breakdown.note}</span>}
-          {breakdown?.measurable && (
-            <Button
-              small
-              disabled={measuring}
-              onClick={() =>
-                void (async () => {
-                  setMeasuring(true);
-                  await run(async () => {
-                    setCtx(await client.measureContext(id));
-                  });
-                  setMeasuring(false);
-                })()
-              }
-            >
-              <Gauge size={16} /> {measuring ? "Measuring…" : "Measure now"}
-            </Button>
+          {breakdown && (
+            <div class="ctx-note">
+              <span class="hint">{breakdown.note}</span>
+              {breakdown.measurable && (
+                <Button
+                  small
+                  variant="ghost"
+                  disabled={measuring}
+                  onClick={() =>
+                    void (async () => {
+                      setMeasuring(true);
+                      await run(async () => {
+                        setCtx(await client.measureContext(id));
+                      });
+                      setMeasuring(false);
+                    })()
+                  }
+                >
+                  <Gauge size={16} /> {measuring ? "Measuring…" : "Measure"}
+                </Button>
+              )}
+            </div>
           )}
-          {ctx?.compact && (
-            <>
-              <Button
-                small
+          <div class="ctx-actions">
+            {ctx?.compact && (
+              <button
+                type="button"
+                class="ctx-action"
                 disabled={compacting}
                 onClick={() =>
                   void (async () => {
@@ -250,27 +258,26 @@ export function ContextMeter(props: { agent: Agent }): JSX.Element {
                   })()
                 }
               >
-                <Minimize2 size={16} /> {compacting ? "Compacting…" : "Compact now"}
-              </Button>
-              <span class="hint">
-                {props.agent.name} keeps a summary of the conversation instead of all of it.
-              </span>
-            </>
-          )}
-          <Button
-            small
-            onClick={() =>
-              void run(async () => {
-                await client.newSession(id);
-                pop.setOpen(false);
-              })
-            }
-          >
-            <MessageSquarePlus size={16} /> New chat
-          </Button>
-          <span class="hint">
-            {props.agent.name} starts its next turn without the earlier messages. This chat stays.
-          </span>
+                <Minimize2 size={16} />
+                <span>{compacting ? "Compacting…" : "Compact now"}</span>
+                <small>Replaces the history with a summary.</small>
+              </button>
+            )}
+            <button
+              type="button"
+              class="ctx-action"
+              onClick={() =>
+                void run(async () => {
+                  await client.newSession(id);
+                  pop.setOpen(false);
+                })
+              }
+            >
+              <MessageSquarePlus size={16} />
+              <span>New chat</span>
+              <small>Starts fresh; this chat stays.</small>
+            </button>
+          </div>
         </div>
       )}
     </span>

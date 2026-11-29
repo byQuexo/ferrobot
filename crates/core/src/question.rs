@@ -13,6 +13,8 @@ pub const QUESTION_CARD_VERSION: u32 = 1;
 pub const MAX_QUESTIONS: usize = 8;
 pub const MAX_CHOICES: usize = 12;
 const MAX_TEXT: usize = 500;
+/// A card's body: room for e.g. a plan of numbered steps.
+pub const MAX_BODY: usize = 4000;
 const MAX_ID: usize = 64;
 
 /// How a question is answered.
@@ -72,6 +74,9 @@ pub struct QuestionCard {
     /// Optional heading.
     #[serde(default)]
     pub title: Option<String>,
+    /// Optional text above the questions, e.g. a plan to approve: Markdown, up to 4000 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
     /// 1..8 questions, shown in order.
     pub questions: Vec<Question>,
 }
@@ -192,6 +197,7 @@ impl QuestionEvent {
             version: QUESTION_CARD_VERSION,
             card: QuestionCard {
                 title: Some(title),
+                body: None,
                 questions: vec![Question {
                     id: "q1".into(),
                     prompt,
@@ -302,6 +308,13 @@ impl QuestionCard {
                 self.title = None;
             } else {
                 check_text("title", t, MAX_TEXT)?;
+            }
+        }
+        if let Some(b) = &self.body {
+            if b.trim().is_empty() {
+                self.body = None;
+            } else {
+                check_text("body", b, MAX_BODY)?;
             }
         }
         if self.questions.is_empty() || self.questions.len() > MAX_QUESTIONS {
@@ -479,6 +492,18 @@ mod tests {
                 .get("assessment")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_body_holds_a_plan_and_has_a_limit() {
+        let mut plan = card();
+        plan.body = Some("1. Set up the project\n2. Build the page".into());
+        assert!(plan.normalize().is_ok());
+        plan.body = Some("  ".into());
+        plan.normalize().unwrap();
+        assert_eq!(plan.body, None, "a blank body is dropped");
+        plan.body = Some("x".repeat(MAX_BODY + 1));
+        assert!(plan.normalize().unwrap_err().contains("body"));
     }
 
     fn card() -> QuestionCard {

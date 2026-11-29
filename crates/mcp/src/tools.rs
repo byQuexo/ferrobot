@@ -961,7 +961,8 @@ impl FerrobotTools {
 
     #[tool(
         description = "Show your operator a question card in your chat: one or more questions, \
-        each single choice, multiple choice or free text (choices can allow a custom answer). \
+        each single choice, multiple choice or free text (choices can allow a custom answer). Put \
+        longer text the questions refer to, such as a plan of numbered steps, in the card's body. \
         Does not wait: the answers arrive later as one user message, so finish your turn after asking. \
         If a teammate created you, the questions go to it as a message instead; it asks the operator \
         and sends you the answers. Never ask for keys or tokens here: answers are plain messages \
@@ -1267,10 +1268,11 @@ impl FerrobotTools {
     }
 
     #[tool(
-        description = "Give your operator a file you made, up to 10 MB: it is copied and shown in your \
-        chat as a file they can open. Markdown and text are shown as text; an .html file opens as a \
-        page inside ferrobot (everything inline: scripts, styles, images as data: URLs; the page \
-        cannot load or send anything). Mention the file by name in your reply."
+        description = "Give your operator a file you made, up to 32 MB: it is copied and shown in your \
+        chat as a file they can open or download. Markdown and text are shown as text; an .html \
+        file opens as a page inside ferrobot (everything inline: scripts, styles, images as data: \
+        URLs; the page cannot load or send anything). For several files or a folder, share one \
+        .zip (`zip -r name.zip folder`). Mention the file by name in your reply."
     )]
     async fn share_file(
         &self,

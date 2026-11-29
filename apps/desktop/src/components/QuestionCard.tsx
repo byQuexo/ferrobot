@@ -6,6 +6,7 @@ import { Check, ChevronLeft, CircleHelp } from "lucide-preact";
 
 import type { Agent, QuestionAnswer, QuestionAnswered, QuestionCard as Card } from "../api.ts";
 import { useApp } from "../context.ts";
+import { RichText } from "./RichText.tsx";
 import { Button } from "./ui.tsx";
 
 type Question = Card["questions"][number];
@@ -78,11 +79,18 @@ export function QuestionCardView(props: {
     </div>
   );
 
+  const body = card.body && (
+    <div class="qcard-body">
+      <RichText text={card.body} />
+    </div>
+  );
+
   if (answered) {
     return (
       <div class="row row-tool">
         <div class="qcard locked">
           {head}
+          {body}
           <dl class="qcard-summary">
             {steps.map((q) => (
               <div key={q.id}>
@@ -163,6 +171,7 @@ export function QuestionCardView(props: {
         }}
       >
         {head}
+        {body}
         <p class="qcard-prompt">
           <CircleHelp size={16} /> {q.prompt}
         </p>
