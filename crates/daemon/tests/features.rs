@@ -3537,11 +3537,14 @@ async fn connectors_lend_upstream_tools_to_assigned_agents_only() {
     let as_ben = mcp_as(&d, backend.token("ben")).await;
     let tools = as_ben.list_all_tools().await.unwrap();
     assert!(!tools.iter().any(|t| t.name.starts_with("up__")));
+    let refused = as_ben
+        .call_tool(CallToolRequestParams::new("up__list_agents"))
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(
-        as_ben
-            .call_tool(CallToolRequestParams::new("up__list_agents"))
-            .await
-            .is_err()
+        refused.contains("ask your operator to turn it on for you"),
+        "{refused}"
     );
 
     // A scope leaves the connector's other tools out, listed and called alike.
@@ -3557,11 +3560,14 @@ async fn connectors_lend_upstream_tools_to_assigned_agents_only() {
         .map(|t| t.name.to_string())
         .collect();
     assert_eq!(up, ["up__read_mailbox"]);
+    let refused = as_ann
+        .call_tool(CallToolRequestParams::new("up__list_agents"))
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(
-        as_ann
-            .call_tool(CallToolRequestParams::new("up__list_agents"))
-            .await
-            .is_err()
+        refused.contains("turned off up's tool list_agents"),
+        "{refused}"
     );
     let bad = json!({"tools": ["bad name"]});
     assert_eq!(http(&d.ui, "PATCH", &path, Some(bad)).await.0, 400);

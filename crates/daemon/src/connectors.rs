@@ -590,7 +590,10 @@ async fn session(state: &AppState, agent: AgentId, c: &Connector) -> Result<Sess
     };
     let client = connect(state, c, token, Some(asker))
         .await
-        .map_err(|_| format!("cannot connect to connector {}", c.name))?;
+        .map_err(|e| match e {
+            Failure::SignIn => signed_out(&c.name),
+            Failure::Failed(why) => format!("cannot connect to connector {}: {why}", c.name),
+        })?;
     let client = Arc::new(client);
     state
         .connectors
@@ -599,6 +602,57 @@ async fn session(state: &AppState, agent: AgentId, c: &Connector) -> Result<Sess
         .await
         .insert((agent, c.id), client.clone());
     Ok(client)
+}
+
+fn signed_out(name: &str) -> String {
+    format!(
+        "connector {name} needs a sign-in: ask your operator to sign in to it under Settings → \
+         Connectors"
+    )
+}
+
+/// Whether the request never left this computer, so sending it again cannot run a tool twice.
+fn unsent(e: &ServiceError) -> bool {
+    let ServiceError::TransportSend(e) = e else {
+        return false;
+    };
+    let mut next: Option<&(dyn Error + 'static)> = Some(e.error.as_ref());
+    while let Some(e) = next {
+        let client = match e.downcast_ref::<StreamableHttpError<reqwest::Error>>() {
+            Some(StreamableHttpError::Client(e)) => Some(e),
+            _ => e.downcast_ref::<reqwest::Error>(),
+        };
+        if client.is_some_and(reqwest::Error::is_connect) {
+            return true;
+        }
+        next = e.source();
+    }
+    false
+}
+
+/// Why `agent` cannot call `connector`'s `tool`, for the agent: no such connector, not given to
+/// it, or the tool turned off.
+async fn not_callable(state: &AppState, agent: AgentId, connector: &str, tool: &str) -> String {
+    let all = state.store.list_connectors().await.unwrap_or_default();
+    let Some(c) = all.iter().find(|c| c.name == connector) else {
+        return format!("unknown tool {connector}__{tool}");
+    };
+    let mine = state
+        .store
+        .agent_connectors(agent)
+        .await
+        .is_ok_and(|mine| mine.iter().any(|m| m.id == c.id));
+    if mine {
+        format!(
+            "your operator turned off {connector}'s tool {tool}; they can turn it on under \
+             Settings → Connectors"
+        )
+    } else {
+        format!(
+            "connector {connector} is not given to you: ask your operator to turn it on for you \
+             in Edit agent"
+        )
+    }
 }
 
 async fn own_app_signed_out(state: &AppState, c: &Connector) -> bool {
@@ -745,27 +799,59 @@ pub async fn call(
     name: &str,
     arguments: Option<JsonObject>,
 ) -> Result<CallToolResult, String> {
-    let unknown = || format!("unknown tool {name}");
-    let (connector, tool) = name.split_once("__").ok_or_else(unknown)?;
+    let (connector, tool) = name
+        .split_once("__")
+        .ok_or_else(|| format!("unknown tool {name}"))?;
     let connectors = state.store.agent_connectors(agent).await.map_err(|e| {
         tracing::error!(error = %e, "cannot read connectors");
         "internal storage error".to_owned()
     })?;
     // The assignment is checked here too: an agent can call names it was never shown.
-    let c = connectors
+    let Some(c) = connectors
         .iter()
         .find(|c| c.name == connector && in_scope(c, tool))
-        .ok_or_else(unknown)?;
-    let s = tokio::time::timeout(CONNECT_TIMEOUT, session(state, agent, c))
-        .await
-        .map_err(|_| format!("connector {} did not answer in time", c.name))??;
+    else {
+        return Err(not_callable(state, agent, connector, tool).await);
+    };
     let mut params = CallToolRequestParams::new(tool.to_owned());
     if let Some(arguments) = arguments {
         params = params.with_arguments(arguments);
     }
+    match call_once(state, agent, c, params.clone()).await? {
+        Err(Some(e)) if unsent(&e) => {
+            tracing::warn!(connector = %c.name, error = %e, "connector unreachable, trying again");
+            call_once(state, agent, c, params).await?
+        }
+        outcome => outcome,
+    }
+    .map_err(|e| match e {
+        None => format!("connector {} did not answer in time", c.name),
+        Some(ServiceError::McpError(e)) => format!("{}: {}", c.name, e.message),
+        Some(e) => {
+            tracing::warn!(connector = %c.name, error = %e, "connector call failed");
+            match list_reason(&e) {
+                None => signed_out(&c.name),
+                Some(why) => format!("connector {} failed ({why}); try again later", c.name),
+            }
+        }
+    })
+}
+
+/// One call of `c`'s tool as `agent`, `Err(None)` when it timed out; a session that failed is
+/// dropped, so a retry reconnects. Connecting fails with the agent's message.
+async fn call_once(
+    state: &AppState,
+    agent: AgentId,
+    c: &Connector,
+    params: CallToolRequestParams,
+) -> Result<Result<CallToolResult, Option<ServiceError>>, String> {
+    let tool = params.name.to_string();
+    let s = tokio::time::timeout(CONNECT_TIMEOUT, session(state, agent, c))
+        .await
+        .map_err(|_| format!("connector {} did not answer in time", c.name))??;
     let running = s.service().asker.as_ref().map(|a| a.running.clone());
     if let Some(r) = &running {
-        crate::lock(r).push(tool.to_owned());
+        crate::lock(r).push(tool.clone());
     }
     let call = s.call_tool(params);
     tokio::pin!(call);
@@ -779,23 +865,22 @@ pub async fn call(
     };
     if let Some(r) = &running {
         let mut r = crate::lock(r);
-        if let Some(i) = r.iter().position(|t| t == tool) {
+        if let Some(i) = r.iter().position(|t| *t == tool) {
             r.remove(i);
         }
     }
-    match outcome {
+    Ok(match outcome {
         Ok(Ok(result)) => Ok(result),
-        Ok(Err(ServiceError::McpError(e))) => Err(format!("{}: {}", c.name, e.message)),
+        Ok(Err(e @ ServiceError::McpError(_))) => Err(Some(e)),
         Ok(Err(e)) => {
             state.connectors.evict(agent, c.id).await;
-            tracing::warn!(connector = %c.name, error = %e, "connector call failed");
-            Err(format!("connector {} failed; try again later", c.name))
+            Err(Some(e))
         }
         Err(_) => {
             state.connectors.evict(agent, c.id).await;
-            Err(format!("connector {} did not answer in time", c.name))
+            Err(None)
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -813,6 +898,25 @@ mod tests {
         let long = "x".repeat(64 - CLIENT_PREFIX.len() - "gh__".len());
         assert!(exposed_name("gh", &long).is_some());
         assert_eq!(exposed_name("gh", &format!("{long}x")), None);
+    }
+
+    #[tokio::test]
+    async fn only_calls_that_never_left_are_sent_again() {
+        use rmcp::transport::streamable_http_client::HttpStatusError;
+        type Http = StreamableHttpError<reqwest::Error>;
+        let send = |e: Http| {
+            ServiceError::TransportSend(DynamicTransportError::from_parts(
+                "streamable-http",
+                std::any::TypeId::of::<()>(),
+                Box::new(e),
+            ))
+        };
+        let refused = reqwest::get("http://127.0.0.1:1").await.unwrap_err();
+        assert!(unsent(&send(Http::Client(refused))));
+        assert!(!unsent(&send(Http::HttpStatus(HttpStatusError::new(
+            502, None
+        )))));
+        assert!(!unsent(&ServiceError::TransportClosed));
     }
 
     #[test]

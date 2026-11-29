@@ -114,7 +114,12 @@ fn pick(mine: &[Connector], names: &[String]) -> Result<Vec<Connector>, ApiError
             mine.iter()
                 .find(|c| c.name == n.trim())
                 .cloned()
-                .ok_or_else(|| ApiError::BadRequest(format!("you have no connector {n}")))
+                .ok_or_else(|| {
+                    ApiError::BadRequest(format!(
+                        "you have no connector {n}, so you cannot give it: ask your operator to \
+                         turn it on for that agent in Edit agent"
+                    ))
+                })
         })
         .collect()
 }
