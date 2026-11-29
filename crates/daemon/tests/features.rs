@@ -3844,6 +3844,13 @@ async fn connectors_ask_the_operator_when_their_server_wants_a_confirmation() {
         json!({"action": "decline", "content": null})
     );
 
+    // Another server under the same name confirms nothing on the old one's word.
+    let always = Some(json!({"always_allowed": ["read"]}));
+    assert_eq!(http(&d.ui, "PATCH", &path, always).await.0, 200);
+    let moved = Some(json!({"url": format!("{url}/v2")}));
+    let (status, conn) = http(&d.ui, "PATCH", &path, moved).await;
+    assert_eq!((status, &conn["always_allowed"]), (200, &json!([])));
+
     // Deleted and added again, it is offered back to the agents that had it.
     assert_eq!(http(&d.ui, "DELETE", &path, None).await.0, 204);
     let again = json!({"name": "mail", "url": url});

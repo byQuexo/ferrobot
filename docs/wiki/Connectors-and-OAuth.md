@@ -85,8 +85,8 @@ chat, with the server's message: **Allow**, **Always allow** *tool* and
 
 - **Always allow** confirms that tool of that connector from now on, for every
   agent, without a card. The connector's row lists these under **Confirmed
-  without asking**; the × on one asks again. Deleting the connector forgets
-  them.
+  without asking**; the × on one asks again. Deleting the connector, or
+  changing its URL or OAuth app, forgets them.
 - Auto mode never answers these cards: the server asks for you. From Discord
   you can allow once or decline, not always allow.
 - Only yes/no confirmations become cards. A server that wants you to type

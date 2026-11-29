@@ -208,6 +208,8 @@ struct Route {
     openrouter: bool,
     /// The agent's status reason when the upstream refuses the credential.
     rejected: String,
+    /// The provider's model when the agent names none.
+    default_model: Option<String>,
 }
 
 /// For `OpenRouter`: one session per agent (sticky routing keeps its calls on
@@ -246,17 +248,46 @@ fn with_model(body: axum::body::Bytes, model: &str) -> axum::body::Bytes {
 async fn as_set(
     state: &AppState,
     agent: &ferrobot_core::Agent,
-    route: &Route,
+    (route, path): (&Route, &str),
     mut body: axum::body::Bytes,
 ) -> axum::body::Bytes {
-    if body_names_model(&route.api)
-        && let Some(model) = state.call_model(agent.id).await
-    {
-        body = with_model(body, &model);
+    let call_model = if body_names_model(&route.api) {
+        state.call_model(agent.id).await
+    } else {
+        None
+    };
+    if let Some(model) = &call_model {
+        body = with_model(body, model);
     }
-    match state.thinking(agent).await {
-        Some(level) => with_thinking(body, &route.api, route.openrouter, level),
-        None => body,
+    let Some(level) = state.thinking(agent).await else {
+        return body;
+    };
+    let mine = call_model
+        .as_deref()
+        .or(agent.model.as_deref())
+        .or(route.default_model.as_deref());
+    if !agents_own(&route.api, path, &body, mine) {
+        return body;
+    }
+    with_thinking(body, &route.api, route.openrouter, level)
+}
+
+/// Whether a Claude request is for the agent's own model, not the harness's side work on a small
+/// model, which may take no effort level. Other APIs carry only the agent's own calls.
+fn agents_own(api: &Api, path: &str, body: &axum::body::Bytes, mine: Option<&str>) -> bool {
+    let named = match api {
+        Api::Anthropic => serde_json::from_slice::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v["model"].as_str().map(str::to_owned)),
+        // Bedrock and Vertex name the model in the path.
+        Api::Bedrock | Api::Vertex { .. } => Some(path.to_owned()),
+        _ => return true,
+    };
+    match (named, mine) {
+        (Some(named), Some(mine)) => named.contains(mine),
+        // shortcut: with no model chosen only Haiku is told apart as side work; pick a model to be exact.
+        (Some(named), None) => !named.contains("haiku"),
+        (None, _) => true,
     }
 }
 
@@ -375,6 +406,7 @@ fn daemon_route(state: &AppState, path: &str) -> Result<Route, Failure> {
         openrouter: false,
         rejected: "Anthropic rejected the daemon's key: pick a model provider for this agent"
             .into(),
+        default_model: None,
     })
 }
 
@@ -452,6 +484,7 @@ async fn route(state: &AppState, provider: Option<Provider>, path: &str) -> Resu
                 "ChatGPT rejected the sign-in of provider {name}: sign in again in Settings, \
                  Model providers"
             ),
+            default_model: provider.default_model.clone(),
         });
     }
     if secret.is_none() && provider.kind.needs_key() {
@@ -475,6 +508,7 @@ async fn route(state: &AppState, provider: Option<Provider>, path: &str) -> Resu
         chatgpt_account: None,
         openrouter: provider.kind == ProviderKind::Openrouter,
         rejected,
+        default_model: provider.default_model,
     })
 }
 
@@ -597,7 +631,7 @@ async fn forward(
     }
     let family = generation(&route.api, &path);
     if family.is_some() {
-        body = as_set(&state, &agent, &route, body).await;
+        body = as_set(&state, &agent, (&route, &path), body).await;
         if body_names_model(&route.api) {
             call.model_from_body(&body);
         }
@@ -723,6 +757,40 @@ mod tests {
     use axum::http::Method;
 
     use super::*;
+
+    #[test]
+    fn side_work_on_a_small_model_keeps_its_own_thinking() {
+        let body = |model: &str| {
+            axum::body::Bytes::from(serde_json::json!({ "model": model }).to_string())
+        };
+        let own = |model: &str, mine: Option<&str>| {
+            agents_own(&Api::Anthropic, "v1/messages", &body(model), mine)
+        };
+        assert!(own("claude-opus-5-5", Some("claude-opus-5-5")));
+        assert!(!own("claude-haiku-4-5", Some("claude-opus-5-5")));
+        assert!(own("claude-opus-5-5", None));
+        assert!(!own("claude-haiku-4-5", None));
+        let path = "model/anthropic.claude-opus-5-5/invoke";
+        assert!(agents_own(
+            &Api::Bedrock,
+            path,
+            &body(""),
+            Some("anthropic.claude-opus-5-5")
+        ));
+        assert!(!agents_own(
+            &Api::Bedrock,
+            path,
+            &body(""),
+            Some("anthropic.claude-haiku-5-5")
+        ));
+        let chat = body("small");
+        assert!(agents_own(
+            &Api::ChatCompletions,
+            "chat/completions",
+            &chat,
+            Some("big")
+        ));
+    }
 
     #[test]
     fn thinking_goes_into_each_apis_own_field() {

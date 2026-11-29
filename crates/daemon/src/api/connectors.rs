@@ -641,15 +641,15 @@ pub(crate) async fn update_connector(
         }
     }
     state.store.update_connector(c.clone()).await?;
-    if let Some(tools) = req.always_allowed {
-        crate::connectors::set_always_allowed(&state, id, tools).await?;
-    }
     if client != old_client {
         oauth::set_client_config(&state, id, &client).await?;
     }
-    // OAuth tokens belong to the old server or OAuth app.
+    // OAuth tokens belong to the old server or OAuth app, and so do the confirmations allowed.
     if moved {
         oauth::forget_tokens(&state, id).await?;
+    }
+    if let Some(tools) = req.always_allowed.or_else(|| moved.then(Vec::new)) {
+        crate::connectors::set_always_allowed(&state, id, tools).await?;
     }
     if let Some(token) = token {
         super::providers::set_secret(&state, &secret_key(id), token).await?;

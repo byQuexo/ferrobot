@@ -374,6 +374,20 @@ describe("buildTimeline", () => {
     );
   });
 
+  it("shows a line instead of the note that resumes work a call cut off", () => {
+    const items = buildTimeline(
+      ME,
+      [msg(2, { kind: "user" }, ME, "[ferrobot] The call ended", "2026-01-01T10:00:09Z")],
+      [ev(11, "carried_on", { note_id: 2 }, "2026-01-01T10:00:08Z")],
+      new Map(),
+      names,
+    );
+    assert.deepEqual(
+      items.map((i) => (i.type === "system" ? [i.type, i.kind] : [i.type])),
+      [["system", "carried_on"]],
+    );
+  });
+
   it("orders messages and events and pairs tool results", () => {
     const items = buildTimeline(
       ME,

@@ -184,7 +184,6 @@ async fn save(
     routine.name = name;
     routine.schedule = schedule;
     routine.prompt = prompt;
-    routine.timezone = timezone;
     routine.next_run_at =
         scheduler::next_run(&routine.schedule, &routine.timezone, routine.enabled)?;
     let routine = state.store.update_routine(routine).await?;
@@ -201,9 +200,6 @@ pub(crate) async fn request(
 ) -> Result<RoutineRequestOutcome, ApiError> {
     check_name(&req.name)?;
     check_prompt(&req.prompt)?;
-    let timezone = state.settings.default_timezone.clone();
-    let when = Schedule::parse(&req.schedule, &timezone)?.describe();
-    let when = when.trim_end_matches('.');
     let mine = state.store.list_routines(requester).await?;
     if mine
         .iter()
@@ -222,6 +218,13 @@ pub(crate) async fn request(
         ),
         None => None,
     };
+    // A changed routine keeps the time zone the operator may have set on it.
+    let timezone = old.as_ref().map_or_else(
+        || state.settings.default_timezone.clone(),
+        |r| r.timezone.clone(),
+    );
+    let when = Schedule::parse(&req.schedule, &timezone)?.describe();
+    let when = when.trim_end_matches('.');
     if crate::api::settings::auto_mode(state).await {
         let routine = save(
             state,

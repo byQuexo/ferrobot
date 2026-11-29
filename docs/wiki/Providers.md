@@ -53,6 +53,8 @@ Code. Higher levels cost more and take longer.
 
 - Which levels a model takes depends on the model. If its turns fail after a
   change, pick a lower level or the default.
+- On Claude, only the agent's own model gets it: Claude Code's side calls to a
+  small model keep their own setting.
 - Gemini CLI has no such setting.
 - The model in calls has its own level (see [[Voice and calls|Voice-and-Calls]]).
 - An agent that creates an agent can set the new agent's level; the card

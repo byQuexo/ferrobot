@@ -671,6 +671,9 @@ impl AppState {
             .await
         {
             Ok(m) => {
+                // Before the note is published, so the chat shows a line instead from the start.
+                let line = serde_json::json!({ "note_id": m.id });
+                self.record(agent, None, "carried_on", line).await;
                 self.message_arrived(agent);
                 self.publish(UiEvent::Message { message: m });
             }

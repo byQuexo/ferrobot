@@ -1808,7 +1808,7 @@ A review of the release before it shipped changed these decisions:
   Auto mode never answers them (the server asks for a person); Discord allows once or declines.
 - **Always allow** is per connector and tool (Tim chose that over per connector, so sending
   tools still ask), for every agent, kept in the `connector_always` setting and dropped with the
-  connector. The tool is named only when every call running in the session is of one tool;
+  connector, and when its URL or OAuth app changes (it may be another server by then). The tool is named only when every call running in the session is of one tool;
   otherwise the card offers no "always". The approval channel now carries the chosen values, so
   the waiting call can tell Always from Allow. A call waiting on a card does not time out: its
   120 s start again once the card is decided.
@@ -1822,13 +1822,17 @@ A review of the release before it shipped changed these decisions:
   the model proxy, plus `--effort` for Claude Code. No per-model clamping: every provider says
   the levels depend on the model, and a stale model table would refuse valid levels. Unset leaves
   the request untouched. The call model has its own level; in a call with a call model, only that
-  one applies. An agent's created agent may get any level (cost, not security), shown on the card.
+  one applies. On the Claude APIs only requests for the agent's own model (or call model) get it:
+  Claude Code inside the SDK also calls a small model for side work (WebFetch summaries), and
+  older Haiku models refuse an effort level. With no model chosen anywhere, Haiku requests are
+  skipped. An agent's created agent may get any level (cost, not security), shown on the card.
 - **Files between agents** go into the recipient's `uploads/` under a fresh name, like the
   operator's uploads; both now refuse a linked `workspace` or `uploads/`, which could otherwise put
   a file into a harness's settings folder. A check-then-write race remains (best effort).
 - **Shared file in place**: a new `file` event with `replaces`, hidden-card logic in the app,
   like reactions; no event is edited or deleted.
 - **Work cut off by a call's end**: only a turn that had used a tool gets a "carry on" message in
-  its chat; a turn that was only talking does not.
+  its chat; a turn that was only talking does not. The message is the operator's (`Sender::User`,
+  like task continuations) but hidden behind a `carried_on` line, so it never shows as theirs.
 - Not built from the report: live connector data in shared pages (a page calling connector tools
   is a way out for data), and the agents' feature requests, listed for Tim instead.

@@ -132,6 +132,7 @@ const SYSTEM_TEXT: Record<string, (p: Payload) => string> = {
   new_session: () => "New chat: the agent starts fresh from here",
   compacted: () => "Compacted the conversation: the agent keeps a summary of what came before",
   renamed: (p) => `Renamed from @${str(p["from"])} to @${str(p["to"])}`,
+  carried_on: () => "The call ended mid-work: the agent carries on here",
   goal: goalText,
 };
 
@@ -225,6 +226,8 @@ export function buildTimeline(
     } else if (e.kind === "user_reaction" && typeof p["event_id"] === "number") {
       mine.set(p["event_id"], str(p["emoji"]));
       if (typeof p["note_id"] === "number") notes.add(p["note_id"]);
+    } else if (e.kind === "carried_on" && typeof p["note_id"] === "number") {
+      notes.add(p["note_id"]);
     } else if (e.kind === "goal" && typeof p["note_id"] === "number") {
       if (p["state"] === "set") goals.set(p["note_id"], str(p["goal"]));
       else notes.add(p["note_id"]);
