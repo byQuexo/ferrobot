@@ -316,6 +316,9 @@ export class DaemonClient {
     this.#request("POST", `/v1/agents/${id}/snapshots/${String(sid)}/restore`);
   deleteSnapshot = (id: string, sid: number): Promise<void> =>
     this.#request("DELETE", `/v1/agents/${id}/snapshots/${String(sid)}`);
+  /** A file from the agent's computer, at most 32 MiB, waking it if it sleeps. */
+  download = async (id: string, path: string): Promise<Blob> =>
+    (await this.#fetch("GET", `/v1/agents/${id}/download?path=${encodeURIComponent(path)}`)).blob();
   /** Runs `cmd` (argv, no shell) in the agent's computer, waking it if it sleeps. */
   exec = (id: string, cmd: string[], workdir?: string): Promise<ExecOutput> =>
     this.#request("POST", `/v1/agents/${id}/exec`, { cmd, workdir });

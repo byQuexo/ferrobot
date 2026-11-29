@@ -10645,3 +10645,31 @@ async fn computers_are_kept_off_this_computer_unless_allowed() {
         "{notice}"
     );
 }
+
+#[tokio::test]
+async fn the_operator_downloads_a_file_from_an_agents_computer() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend, None, "127.0.0.1:0").await;
+    let id = create_id(&d, json!({"name": "ada"})).await;
+    let path = format!("/v1/agents/{id}/download?path=/home/node/out/site.zip");
+    let (status, headers, body) = http_raw(&d.ui, "GET", &path, &[], b"").await;
+    assert_eq!(status, 200);
+    assert_eq!(body, b"content of /home/node/out/site.zip");
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(
+        header("content-disposition").as_deref(),
+        Some("attachment; filename=\"site.zip\"")
+    );
+    assert_eq!(header("x-content-type-options").as_deref(), Some("nosniff"));
+    let missing = format!("/v1/agents/{id}/download?path=/home/node/missing.zip");
+    assert_eq!(http_raw(&d.ui, "GET", &missing, &[], b"").await.0, 404);
+    let relative = format!("/v1/agents/{id}/download?path=out/site.zip");
+    assert_eq!(http_raw(&d.ui, "GET", &relative, &[], b"").await.0, 400);
+    let anonymous = [("authorization", "")];
+    assert_eq!(http_raw(&d.ui, "GET", &path, &anonymous, b"").await.0, 401);
+}

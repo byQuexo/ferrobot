@@ -1,6 +1,14 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ArrowUp, File, Folder, FolderOpen, RefreshCw, SquareTerminal } from "lucide-preact";
+import {
+  ArrowUp,
+  Download,
+  File,
+  Folder,
+  FolderOpen,
+  RefreshCw,
+  SquareTerminal,
+} from "lucide-preact";
 
 import type { ExecOutput } from "../api.ts";
 import { useApp } from "../context.ts";
@@ -20,8 +28,9 @@ import {
   treeRows,
 } from "../lib/computer.ts";
 import { errorText } from "../lib/format.ts";
+import { saveBlob } from "../lib/save.ts";
 import { fileSize } from "./FileViewer.tsx";
-import { Dialog, IconButton, Skeleton } from "./ui.tsx";
+import { Button, Dialog, IconButton, Skeleton } from "./ui.tsx";
 
 const MAX_SHOWN = 500;
 
@@ -67,7 +76,9 @@ export function Files(props: { agent: string }): JSX.Element {
     void run(async () => {
       const out = await client.exec(props.agent, readCommand(path));
       if (out.exit_code !== 0) throw new Error(out.stderr.trim() || "This file cannot be read.");
-      const text = out.stdout.includes("\0") ? "Binary file, not shown." : out.stdout;
+      const text = out.stdout.includes("\0")
+        ? "Binary file, not shown. Download it to open it."
+        : out.stdout;
       setOpened({ path, text, cut: size > VIEW_BYTES });
     });
   };
@@ -140,6 +151,18 @@ export function Files(props: { agent: string }): JSX.Element {
           onClose={() => {
             setOpened(null);
           }}
+          footer={
+            <Button
+              onClick={() =>
+                void run(async () => {
+                  const blob = await client.download(props.agent, opened.path);
+                  saveBlob(blob, opened.path.split("/").pop() ?? "file");
+                })
+              }
+            >
+              <Download size={16} /> Download
+            </Button>
+          }
         >
           <pre class="file-text">{opened.text}</pre>
           {opened.cut && <p class="muted small">Showing the first {fileSize(VIEW_BYTES)}.</p>}

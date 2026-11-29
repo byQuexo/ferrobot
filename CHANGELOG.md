@@ -10,6 +10,9 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- **Download files from an agent's computer.** Opening a file in the Computer tab's Files tree now has **Download**, for a `.zip` or anything else up to 32 MB (`GET /v1/agents/{id}/download`, your token only).
+- **Agents send zips.** Agents' computers have `zip` and `unzip`, and `share_file` takes files up to 32 MB (was 10 MB): an agent sends several files or a folder as one `.zip`, which you download from its card in the chat.
+
 - **Keep agents off this computer** (Settings → Agents, on by default): agents' computers reach the internet and ferrobot but not services on this computer, your local network or each other. Turn it off to let agents use a server you run here; every agent is told which it is, so it can tell you. Docker only. The runner image now has `iptables`, which only a short-lived helper outside the agent's control runs.
 
 ### Changed

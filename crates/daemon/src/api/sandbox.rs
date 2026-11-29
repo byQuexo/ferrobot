@@ -2,8 +2,11 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use ferrobot_sandbox::{ExecOutput, ExecRequest, SandboxState, SleepLevel};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use ferrobot_sandbox::{
+    ExecOutput, ExecRequest, MAX_FILE_BYTES, SandboxError, SandboxPath, SandboxState, SleepLevel,
+};
 use ferrobot_store::SnapshotRecord;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -157,6 +160,63 @@ pub(crate) async fn exec(
         ..ExecRequest::default()
     };
     Ok(Json(state.backend.exec(&handle, &request).await?))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct DownloadQuery {
+    /// Absolute path of a file in the agent's computer.
+    path: String,
+}
+
+/// A file from the agent's computer as a download, at most 32 MiB (operator only, loopback
+/// API). Wakes the computer if it sleeps.
+#[utoipa::path(get, path = "/v1/agents/{id}/download", tag = "sandbox",
+    params(("id" = String, Path, description = "Agent id (UUID)"), DownloadQuery),
+    responses((status = 200, description = "The file", content_type = "application/octet-stream", body = Vec<u8>),
+        (status = 400, description = "Not an absolute path, or larger than 32 MiB", body = ErrorBody),
+        (status = 404, description = "Unknown agent or no such file", body = ErrorBody),
+        (status = 409, description = "No sandbox", body = ErrorBody),
+        (status = 502, description = "Sandbox backend error", body = ErrorBody)))]
+pub(crate) async fn download(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<DownloadQuery>,
+) -> Result<Response, ApiError> {
+    let id = parse_id(&id)?;
+    let path = SandboxPath::parse(&q.path).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    lifecycle::ensure_awake(&state, id).await?;
+    state.hub.touch(id);
+    let agent = state.store.get_agent(id).await?;
+    let handle = lifecycle::sandbox_handle(&agent)?;
+    let bytes = match state.backend.read_file(&handle, &path).await {
+        Ok(bytes) => bytes,
+        Err(SandboxError::NotFound(_)) => {
+            return Err(ApiError::NotFound(format!("there is no file at {path}")));
+        }
+        Err(SandboxError::TooLarge(_)) => {
+            return Err(ApiError::BadRequest(format!(
+                "{path} is larger than {} MiB",
+                MAX_FILE_BYTES >> 20
+            )));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let name = path.file_name().replace(['"', '\\', '\r', '\n'], "_");
+    let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{name}\""))
+        .unwrap_or_else(|_| HeaderValue::from_static("attachment"));
+    let headers = [
+        (
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/octet-stream"),
+        ),
+        (header::CONTENT_DISPOSITION, disposition),
+        (
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ),
+    ];
+    Ok((headers, bytes).into_response())
 }
 
 /// Snapshots of the agent's sandbox, newest first.

@@ -1267,10 +1267,11 @@ impl FerrobotTools {
     }
 
     #[tool(
-        description = "Give your operator a file you made, up to 10 MB: it is copied and shown in your \
-        chat as a file they can open. Markdown and text are shown as text; an .html file opens as a \
-        page inside ferrobot (everything inline: scripts, styles, images as data: URLs; the page \
-        cannot load or send anything). Mention the file by name in your reply."
+        description = "Give your operator a file you made, up to 32 MB: it is copied and shown in your \
+        chat as a file they can open or download. Markdown and text are shown as text; an .html \
+        file opens as a page inside ferrobot (everything inline: scripts, styles, images as data: \
+        URLs; the page cannot load or send anything). For several files or a folder, share one \
+        .zip (`zip -r name.zip folder`). Mention the file by name in your reply."
     )]
     async fn share_file(
         &self,

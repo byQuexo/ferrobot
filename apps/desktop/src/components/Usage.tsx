@@ -13,6 +13,7 @@ import type {
 } from "../api.ts";
 import { useApp } from "../context.ts";
 import { errorText } from "../lib/format.ts";
+import { saveBlob } from "../lib/save.ts";
 import {
   chartMetric,
   costLabel,
@@ -136,14 +137,8 @@ export function Usage(props: { onClose: () => void }): JSX.Element {
   const byLabel = BREAKDOWNS.find(([id]) => id === by)?.[1] ?? "";
   const timeZone = reports?.provider.timezone ?? "UTC";
   const exportCsv = (): void => {
-    const url = URL.createObjectURL(new Blob([usageCsv(groups, by)], { type: "text/csv" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `ferrobot-usage-by-${by}.csv`;
-    a.click();
-    setTimeout(() => {
-      URL.revokeObjectURL(url);
-    }, 1000);
+    const csv = new Blob([usageCsv(groups, by)], { type: "text/csv" });
+    saveBlob(csv, `ferrobot-usage-by-${by}.csv`);
   };
 
   const totals = reports?.provider.totals;

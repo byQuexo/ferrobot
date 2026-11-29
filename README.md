@@ -82,8 +82,9 @@ which adds the real key.
 - **A desktop.** Set it up once and every computer gets a screen with a dock,
   Chromium, a terminal and a file manager. Watch it live in the Computer tab,
   take it over yourself, or give an agent the Desktop tools to use it.
-- **Files and a console.** Browse an agent's computer as a tree and run
-  commands in it from the Computer tab, without asking the agent.
+- **Files and a console.** Browse an agent's computer as a tree, download its
+  files (a `.zip` too) and run commands in it from the Computer tab, without
+  asking the agent.
 - **CLIs.** **Add CLI** installs any command-line tool: a Debian package such
   as `jq` or `ffmpeg` in the shared image, or an npm package, a download or an
   install script in the agents' homes. A CLI with an account keeps its token in
@@ -94,6 +95,7 @@ which adds the real key.
   them, asking you first unless Auto mode is on.
 - **Files and share links.** Files from an agent's computer open in the chat;
   shared HTML and PDF files preview under their card, behind signed links.
+  Agents send several files or a folder as one `.zip` to download.
 
 ### Keys and permissions
 

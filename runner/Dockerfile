@@ -22,7 +22,7 @@ FROM node:24-bookworm-slim
 # runs (as root with NET_ADMIN; the computer itself has neither).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates git curl ripgrep \
-       chromium fonts-dejavu-core fonts-noto-color-emoji iptables \
+       chromium fonts-dejavu-core fonts-noto-color-emoji iptables zip unzip \
     && rm -rf /var/lib/apt/lists/*
 COPY runner/bin/ferrobot-pdf /usr/local/bin/ferrobot-pdf
 # Harnesses for the `codex` and `acp` drivers; they reach the model only through

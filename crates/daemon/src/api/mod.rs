@@ -117,6 +117,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/agents/{id}/stop", post(sandbox::stop))
         .route("/v1/agents/{id}/wake", post(sandbox::wake))
         .route("/v1/agents/{id}/exec", post(sandbox::exec))
+        .route("/v1/agents/{id}/download", get(sandbox::download))
         .route("/v1/agents/{id}/screen", get(desktop::screen))
         .route(
             "/v1/agents/{id}/snapshots",
