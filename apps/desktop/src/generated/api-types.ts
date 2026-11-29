@@ -975,6 +975,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connectors/{id}/previous-agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Gives a connector to the agents that had a deleted one of its name, or forgets them. */
+        post: operations["give_back_connector"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations": {
         parameters: {
             query?: never;
@@ -2111,6 +2128,19 @@ export interface components {
             critical?: boolean;
             /** @enum {string} */
             kind: "tool_call";
+        } | {
+            agent: components["schemas"]["AgentId"];
+            /**
+             * Format: uuid
+             * @description Connector id.
+             */
+            connector: string;
+            /** @description The connector's name. */
+            name: string;
+            /** @description The server's tool being called, when the daemon can tell which. */
+            tool?: string | null;
+            /** @enum {string} */
+            kind: "connector_confirm";
         };
         /**
          * @description A chosen character avatar look; without one, clients derive a look from the agent id.
@@ -2358,6 +2388,13 @@ export interface components {
             /** @description Register this redirect URI with the provider for an own OAuth app. */
             redirect_uri: string;
             check?: components["schemas"]["ConnectorCheck"] | null;
+            /** @description The server's tools whose confirmations are allowed without a card ("Always allow"). */
+            always_allowed: string[];
+            /**
+             * @description Agents that had a deleted connector of this name and don't have this one: offer to give
+             *     it back (`POST /v1/connectors/{id}/previous-agents`).
+             */
+            previous_agents: components["schemas"]["AgentId"][];
         };
         /**
          * @description What a measurement could not count.
@@ -3032,6 +3069,10 @@ export interface components {
             /** @description The block's HTML, at most 512 KiB. */
             html: string;
         };
+        PreviousAgents: {
+            /** @description `true` gives the connector to `previous_agents`; `false` only forgets them. */
+            give_back: boolean;
+        };
         /** @description USD per 1M tokens. */
         Price: {
             /** Format: double */
@@ -3685,6 +3726,11 @@ export interface components {
             scopes?: string[] | null;
             /** @description Issuer of the own OAuth app. */
             issuer?: string | null;
+            /**
+             * @description The server's tools whose confirmations are allowed without a card; `[]` asks again for
+             *     every one.
+             */
+            always_allowed?: string[] | null;
         };
         UpdateGroup: {
             /** @description 1-64 characters; omitted keeps the name. */
@@ -7329,6 +7375,50 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Missing or wrong API token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unknown connector */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    give_back_connector: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connector id (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviousAgents"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorView"];
+                };
             };
             /** @description Missing or wrong API token */
             401: {

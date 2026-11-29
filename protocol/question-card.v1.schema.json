@@ -312,6 +312,43 @@
             "kind"
           ],
           "type": "object"
+        },
+        {
+          "description": "A connector's server asks the operator to confirm a step of an agent's call (MCP\nelicitation). Auto mode never skips it; `always` approves this tool from now on.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "connector": {
+              "description": "Connector id.",
+              "format": "uuid",
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "connector_confirm"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "description": "The connector's name.",
+              "type": "string"
+            },
+            "tool": {
+              "description": "The server's tool being called, when the daemon can tell which.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "agent",
+            "connector",
+            "name",
+            "kind"
+          ],
+          "type": "object"
         }
       ]
     },

@@ -270,7 +270,7 @@ pub struct AppState {
     /// Serializes agent creation so the agent limit holds.
     pub creating: Arc<tokio::sync::Mutex<()>>,
     /// Approval cards waiting for the operator, by `question` event id.
-    pub approvals: Arc<Mutex<HashMap<i64, oneshot::Sender<bool>>>>,
+    pub approvals: Arc<Mutex<HashMap<i64, oneshot::Sender<Vec<String>>>>>,
     /// Cached Google access token for Vertex providers and when it was minted.
     pub gcloud_token: Arc<tokio::sync::Mutex<crate::proxy::CachedToken>>,
     /// `ChatGPT` sign-ins and cached tokens of Codex providers.
@@ -350,7 +350,9 @@ impl AppState {
         }
     }
 
-    pub(crate) fn approvals_lock(&self) -> MutexGuard<'_, HashMap<i64, oneshot::Sender<bool>>> {
+    pub(crate) fn approvals_lock(
+        &self,
+    ) -> MutexGuard<'_, HashMap<i64, oneshot::Sender<Vec<String>>>> {
         crate::lock(&self.approvals)
     }
 

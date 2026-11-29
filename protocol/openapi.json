@@ -4385,6 +4385,67 @@
         }
       }
     },
+    "/v1/connectors/{id}/previous-agents": {
+      "post": {
+        "tags": [
+          "connectors"
+        ],
+        "summary": "Gives a connector to the agents that had a deleted one of its name, or forgets them.",
+        "operationId": "give_back_connector",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Connector id (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviousAgents"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown connector",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations": {
       "get": {
         "tags": [
@@ -8437,6 +8498,43 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A connector's server asks the operator to confirm a step of an agent's call (MCP\nelicitation). Auto mode never skips it; `always` approves this tool from now on.",
+            "required": [
+              "agent",
+              "connector",
+              "name",
+              "kind"
+            ],
+            "properties": {
+              "agent": {
+                "$ref": "#/components/schemas/AgentId"
+              },
+              "connector": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Connector id."
+              },
+              "name": {
+                "type": "string",
+                "description": "The connector's name."
+              },
+              "tool": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The server's tool being called, when the daemon can tell which."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "connector_confirm"
+                ]
+              }
+            }
           }
         ],
         "description": "What an approval card asks the operator to allow; the decision goes to the waiting tool\ncall, not to the agent's mailbox."
@@ -8999,7 +9097,9 @@
               "sign_in",
               "has_client_secret",
               "scopes",
-              "redirect_uri"
+              "redirect_uri",
+              "always_allowed",
+              "previous_agents"
             ],
             "properties": {
               "has_token": {
@@ -9052,6 +9152,20 @@
                     "type": "null"
                   }
                 ]
+              },
+              "always_allowed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The server's tools whose confirmations are allowed without a card (\"Always allow\")."
+              },
+              "previous_agents": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AgentId"
+                },
+                "description": "Agents that had a deleted connector of this name and don't have this one: offer to give\nit back (`POST /v1/connectors/{id}/previous-agents`)."
               }
             }
           }
@@ -10761,6 +10875,18 @@
           "html": {
             "type": "string",
             "description": "The block's HTML, at most 512 KiB."
+          }
+        }
+      },
+      "PreviousAgents": {
+        "type": "object",
+        "required": [
+          "give_back"
+        ],
+        "properties": {
+          "give_back": {
+            "type": "boolean",
+            "description": "`true` gives the connector to `previous_agents`; `false` only forgets them."
           }
         }
       },
@@ -12741,6 +12867,16 @@
               "null"
             ],
             "description": "Issuer of the own OAuth app."
+          },
+          "always_allowed": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The server's tools whose confirmations are allowed without a card; `[]` asks again for\nevery one."
           }
         }
       },

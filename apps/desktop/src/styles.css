@@ -1292,6 +1292,7 @@ kbd { padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 6
 .conn-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conn-users { color: var(--text-2); }
 .conn-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0 2px; }
+.conn-always { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 6px; }
 .conn-actions { display: flex; flex: none; gap: 2px; margin-left: auto; }
 .conn-app { flex-basis: 100%; padding-left: 48px; }
 .conn-group { margin-top: 20px; }

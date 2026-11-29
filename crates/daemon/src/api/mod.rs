@@ -235,6 +235,10 @@ fn integrations() -> Router<AppState> {
             "/v1/connectors/{id}/check",
             post(connectors::check_connector),
         )
+        .route(
+            "/v1/connectors/{id}/previous-agents",
+            post(connectors::give_back_connector),
+        )
         .route("/v1/oauth/callback", get(connectors::oauth_callback))
         .route("/v1/clis", get(clis::get_clis).put(clis::put_clis))
         .route("/v1/clis/{id}", put(clis::put_cli).delete(clis::delete_cli))

@@ -784,7 +784,7 @@ pub(crate) async fn open_card(
     state: &AppState,
     chat: AgentId,
     card: &QuestionEvent,
-) -> Result<(i64, tokio::sync::oneshot::Receiver<bool>), ApiError> {
+) -> Result<(i64, tokio::sync::oneshot::Receiver<Vec<String>>), ApiError> {
     let payload = serde_json::to_value(card).map_err(|e| ApiError::Internal(e.to_string()))?;
     let event = state
         .store
@@ -803,15 +803,27 @@ pub(crate) async fn wait_card(
     state: &AppState,
     chat: AgentId,
     qid: i64,
-    mut rx: tokio::sync::oneshot::Receiver<bool>,
+    rx: tokio::sync::oneshot::Receiver<Vec<String>>,
 ) -> Result<Option<bool>, ApiError> {
+    let choice = wait_choice(state, chat, qid, rx).await?;
+    Ok(choice.map(|values| values.iter().any(|v| v == APPROVE)))
+}
+
+/// [`wait_card`] with the values chosen for the card's first question; empty when the answer
+/// was lost.
+pub(crate) async fn wait_choice(
+    state: &AppState,
+    chat: AgentId,
+    qid: i64,
+    mut rx: tokio::sync::oneshot::Receiver<Vec<String>>,
+) -> Result<Option<Vec<String>>, ApiError> {
     if let Ok(r) = tokio::time::timeout(state.settings.approval_timeout, &mut rx).await {
-        return Ok(Some(r.unwrap_or(false)));
+        return Ok(Some(r.unwrap_or_default()));
     }
     let _guard = state.answers.lock().await;
     if state.approvals_lock().remove(&qid).is_none() {
         // The answer raced the timeout and is already in the channel.
-        return Ok(Some(rx.try_recv().unwrap_or(false)));
+        return Ok(Some(rx.try_recv().unwrap_or_default()));
     }
     let answered = QuestionAnswered {
         question: qid,
@@ -896,10 +908,11 @@ pub(crate) fn decide(state: &AppState, qid: i64, answers: &[QuestionAnswer]) -> 
     let Some(tx) = state.approvals_lock().remove(&qid) else {
         return false;
     };
-    let approved = answers
+    let values = answers
         .first()
-        .is_some_and(|a| a.values.iter().any(|v| v == APPROVE));
-    tx.send(approved).is_ok()
+        .map(|a| a.values.clone())
+        .unwrap_or_default();
+    tx.send(values).is_ok()
 }
 
 #[cfg(test)]

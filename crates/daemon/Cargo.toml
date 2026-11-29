@@ -65,6 +65,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 jsonschema = { version = "0.61", default-features = false }
+# A fake connector that asks the operator to confirm (MCP elicitation).
+rmcp = { workspace = true, features = ["elicitation"] }
 rusqlite.workspace = true
 tokio-tungstenite.workspace = true
 

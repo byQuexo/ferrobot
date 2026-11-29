@@ -209,6 +209,9 @@ export class DaemonClient {
     this.#request("DELETE", `/v1/connectors/${id}/oauth`);
   checkConnector = (id: string): Promise<ConnectorCheck> =>
     this.#request("POST", `/v1/connectors/${id}/check`);
+  /** Gives the connector to the agents that had a deleted one of its name, or forgets them. */
+  giveBackConnector = (id: string, giveBack: boolean): Promise<Connector> =>
+    this.#request("POST", `/v1/connectors/${id}/previous-agents`, { give_back: giveBack });
   agentConnectors = (id: string): Promise<string[]> =>
     this.#request("GET", `/v1/agents/${id}/connectors`);
   setAgentConnectors = (id: string, ids: string[]): Promise<string[]> =>

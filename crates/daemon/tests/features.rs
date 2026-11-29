@@ -3589,6 +3589,194 @@ async fn connectors_lend_upstream_tools_to_assigned_agents_only() {
     as_ben.cancel().await.unwrap();
 }
 
+/// A connector upstream whose one tool, `read`, asks the client to confirm first, as Gmail's does,
+/// and refuses clients that did not declare they can.
+async fn confirming_upstream() -> String {
+    use rmcp::model::{
+        BooleanSchema, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
+        ElicitRequestParams, ElicitationSchema, ErrorData, ListToolsResult, PaginatedRequestParams,
+        PrimitiveSchemaDefinition, ServerCapabilities, ServerConfig, Tool,
+    };
+    use rmcp::service::{RequestContext, RoleServer};
+    use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+    use rmcp::transport::streamable_http_server::{
+        StreamableHttpServerConfig, StreamableHttpService,
+    };
+
+    #[derive(Clone)]
+    struct Confirming;
+    impl rmcp::ServerHandler for Confirming {
+        fn get_info(&self) -> ServerConfig {
+            ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        }
+        fn list_tools(
+            &self,
+            _: Option<PaginatedRequestParams>,
+            _: RequestContext<RoleServer>,
+        ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
+            let schema = Arc::new(serde_json::Map::from_iter([(
+                "type".into(),
+                json!("object"),
+            )]));
+            std::future::ready(Ok(ListToolsResult::with_all_items(vec![Tool::new(
+                "read",
+                "Reads a mail",
+                schema,
+            )])))
+        }
+        async fn call_tool(
+            &self,
+            _: CallToolRequestParams,
+            context: RequestContext<RoleServer>,
+        ) -> Result<CallToolResponse, ErrorData> {
+            let declared = context
+                .peer
+                .peer_info()
+                .is_some_and(|i| i.capabilities.elicitation.is_some());
+            if !declared {
+                return Err(ErrorData::invalid_request(
+                    "This action requires user confirmation, which this client does not support",
+                    None,
+                ));
+            }
+            let schema = ElicitationSchema::builder()
+                .required_property(
+                    "confirm",
+                    PrimitiveSchemaDefinition::Boolean(BooleanSchema::new()),
+                )
+                .build()
+                .unwrap();
+            let asked = context
+                .peer
+                .create_elicitation(ElicitRequestParams::FormElicitationParams {
+                    meta: None,
+                    message: "Allow reading this mail?".into(),
+                    requested_schema: schema,
+                })
+                .await
+                .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+            let answer = json!({"action": asked.action, "content": asked.content});
+            Ok(CallToolResult::success(vec![ContentBlock::text(answer.to_string())]).into())
+        }
+    }
+
+    let service = StreamableHttpService::new(
+        || Ok(Confirming),
+        LocalSessionManager::default().into(),
+        StreamableHttpServerConfig::default().disable_allowed_hosts(),
+    );
+    serve_upstream(axum::Router::new().nest_service("/mcp", service)).await
+}
+
+#[tokio::test]
+async fn connectors_ask_the_operator_when_their_server_wants_a_confirmation() {
+    use rmcp::model::CallToolRequestParams;
+    let url = confirming_upstream().await;
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ann = create_id(&d, json!({"name": "ann"})).await;
+    // Auto mode never confirms for the operator.
+    let auto = Some(json!({"auto_mode": true}));
+    assert_eq!(http(&d.ui, "PUT", "/v1/settings", auto).await.0, 200);
+    let (status, conn) = http(
+        &d.ui,
+        "POST",
+        "/v1/connectors",
+        Some(json!({"name": "mail", "url": url})),
+    )
+    .await;
+    assert_eq!(status, 201, "{conn}");
+    let id = conn["id"].as_str().unwrap().to_owned();
+    let assign = format!("/v1/agents/{ann}/connectors");
+    assert_eq!(http(&d.ui, "PUT", &assign, Some(json!([id]))).await.0, 200);
+
+    let as_ann = Arc::new(mcp_as(&d, backend.token("ann")).await);
+    let read = || {
+        let as_ann = as_ann.clone();
+        tokio::spawn(async move {
+            let r = as_ann
+                .call_tool(CallToolRequestParams::new("mail__read"))
+                .await
+                .unwrap();
+            let text = r.content[0].as_text().unwrap().text.clone();
+            serde_json::from_str::<Value>(&text).unwrap()
+        })
+    };
+    let card = |seen: usize| {
+        let (d, ann) = (&d, &ann);
+        async move {
+            for _ in 0..200 {
+                let cards: Vec<Value> = events(d, ann)
+                    .await
+                    .into_iter()
+                    .filter(|e| e["payload"]["approval"]["kind"] == "connector_confirm")
+                    .collect();
+                if cards.len() > seen {
+                    return cards[seen].clone();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("no confirmation card");
+        }
+    };
+    let answer = |qid: i64, value: &'static str| {
+        let path = format!("/v1/agents/{ann}/questions/{qid}/answer");
+        let body = json!({"answers": [{"question_id": "q1", "values": [value]}]});
+        let d = &d;
+        async move { http(&d.ui, "POST", &path, Some(body)).await.0 }
+    };
+
+    // The first read waits for a card that names the tool and offers to always allow it.
+    let first = read();
+    let shown = card(0).await;
+    assert_eq!(shown["payload"]["approval"]["tool"], "read", "{shown}");
+    assert_eq!(shown["payload"]["card"]["body"], "Allow reading this mail?");
+    let choices: Vec<&str> = shown["payload"]["card"]["questions"][0]["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(choices, ["approve", "always", "decline"]);
+    assert_eq!(answer(shown["id"].as_i64().unwrap(), "always").await, 202);
+    let got = first.await.unwrap();
+    assert_eq!(
+        got,
+        json!({"action": "accept", "content": {"confirm": true}})
+    );
+
+    // Then it is allowed without a card, until the operator takes that back.
+    let (_, all) = http(&d.ui, "GET", "/v1/connectors", None).await;
+    assert_eq!(all[0]["always_allowed"], json!(["read"]));
+    assert_eq!(read().await.unwrap()["action"], "accept");
+    let path = format!("/v1/connectors/{id}");
+    let forget = Some(json!({"always_allowed": []}));
+    assert_eq!(http(&d.ui, "PATCH", &path, forget).await.0, 200);
+    let third = read();
+    let shown = card(1).await;
+    assert_eq!(answer(shown["id"].as_i64().unwrap(), "decline").await, 202);
+    assert_eq!(
+        third.await.unwrap(),
+        json!({"action": "decline", "content": null})
+    );
+
+    // Deleted and added again, it is offered back to the agents that had it.
+    assert_eq!(http(&d.ui, "DELETE", &path, None).await.0, 204);
+    let again = json!({"name": "mail", "url": url});
+    let (_, conn) = http(&d.ui, "POST", "/v1/connectors", Some(again)).await;
+    assert_eq!(conn["previous_agents"], json!([ann]), "{conn}");
+    assert_eq!(conn["always_allowed"], json!([]));
+    let id = conn["id"].as_str().unwrap();
+    let give = format!("/v1/connectors/{id}/previous-agents");
+    let (status, conn) = http(&d.ui, "POST", &give, Some(json!({"give_back": true}))).await;
+    assert_eq!(
+        (status, &conn["previous_agents"]),
+        (200, &json!([])),
+        "{conn}"
+    );
+    assert_eq!(http(&d.ui, "GET", &assign, None).await.1, json!([id]));
+}
+
 #[tokio::test]
 async fn connectors_sign_in_with_oauth() {
     use rmcp::model::CallToolRequestParams;

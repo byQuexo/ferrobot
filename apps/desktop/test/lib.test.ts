@@ -2128,6 +2128,8 @@ describe("connector status", () => {
     has_client_secret: false,
     scopes: [],
     redirect_uri: "http://127.0.0.1:7878/v1/oauth/callback",
+    always_allowed: [],
+    previous_agents: [],
   };
   const at = "2026-11-21T10:00:01Z";
 
