@@ -122,6 +122,9 @@ fn describe(agent: &str, card: &QuestionEvent) -> String {
     if let Some(title) = &card.card.title {
         let _ = write!(text, "\n**{title}**");
     }
+    if let Some(body) = &card.card.body {
+        let _ = write!(text, "\n{body}");
+    }
     for q in &card.card.questions {
         let _ = write!(text, "\n{}", q.prompt);
         if card.approval.is_none() {
@@ -413,6 +416,7 @@ mod tests {
             version: 1,
             card: QuestionCard {
                 title: None,
+                body: None,
                 questions,
             },
             approval,

@@ -3146,6 +3146,8 @@ export interface components {
         QuestionCard: {
             /** @description Optional heading. */
             title?: string | null;
+            /** @description Optional text above the questions, e.g. a plan to approve: Markdown, up to 4000 bytes. */
+            body?: string | null;
             /** @description 1..8 questions, shown in order. */
             questions: components["schemas"]["Question"][];
         };

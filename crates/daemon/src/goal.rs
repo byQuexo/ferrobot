@@ -70,8 +70,9 @@ const TEAMWORK: &str = " If teammates help, give each their part with assign_tas
 const PLAN_WITH_CARDS: &str = "Don't start the work yet. First ask your operator what you need \
     to know to do it well, with ask_user: one card, up to five questions (skip it only when \
     nothing is unclear). With their answers, make a plan: numbered steps, each saying what it \
-    does and what it produces. Send it with ask_user for your operator to approve or change (a \
-    single choice: \"Approve the plan\" or \"Change it\", with room for their own words). Only \
+    does and what it produces. Send it with ask_user for your operator to approve or change: the \
+    steps in the card's body, not in a file, and one single choice below them, \"Approve the \
+    plan\" or \"Change it\", with room for their own words. Only \
     once they approved it, work through it one step at a time: say which step you finished and \
     which comes next, and ask again with ask_user if the plan stops fitting.";
 /// The same for an agent without cards: its plan goes into its reply.

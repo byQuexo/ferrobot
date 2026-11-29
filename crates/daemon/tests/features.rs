@@ -10288,11 +10288,22 @@ async fn a_task_waits_while_the_operator_has_a_card_to_answer() {
     let goal = json!({"goal": "book the trip"});
     let path = format!("/v1/agents/{id}/goal");
     assert_eq!(http(&d.ui, "PUT", &path, Some(goal)).await.0, 200);
-    let (turn, _, _) = next_turn(&mut ws).await;
-    let card = json!({"questions": [{"prompt": "Window seat?", "kind": "text"}]});
+    let (turn, _, note) = next_turn(&mut ws).await;
+    assert!(note.contains("steps in the card's body"), "{note}");
+    let plan = "1. Pick the seats\n2. Book the flights";
+    let card = json!({"body": plan, "questions": [{"prompt": "Window seat?", "kind": "text"}]});
     let qid = call(&client, "ask_user", card).await["question_id"]
         .as_i64()
         .unwrap();
+    let shown = events(&d, &id)
+        .await
+        .into_iter()
+        .find(|e| e["id"] == qid)
+        .unwrap();
+    assert_eq!(
+        shown["payload"]["card"]["body"], plan,
+        "the plan stays on the card"
+    );
     finish(&mut ws, turn, Some("I asked you about the seat.")).await;
     quiet(&mut ws).await;
     assert_eq!(http(&d.ui, "GET", &path, None).await.1["continuations"], 0);

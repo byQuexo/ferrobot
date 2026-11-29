@@ -21,6 +21,7 @@ All notable changes are listed here. The format follows
 
 ### Fixed
 
+- A task's plan card only pointed to a file with the plan: a card question holds 500 characters, which a longer plan does not fit. Cards have a body for longer Markdown (up to 4,000 characters, `body` on the card; Discord shows it too), and the task note asks for the numbered steps there, with the approve-or-change question below.
 - Updating the app could leave the previous version's daemon running, and the new app used it: features of the new version failed (for example **Measure now** with "Load failed") and computers on an older image kept showing "Restart to get the desktop". At start, the app now stops a daemon of another version when it is the app's own `ferrobotd` and starts its own; a daemon of another version started some other way is left running, with a banner saying which versions differ.
 - The context popover is tidier: the token count sits next to the title, Measure next to its note, and Compact now and New chat are menu rows with a one-line description each.
 

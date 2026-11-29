@@ -611,6 +611,13 @@
     "QuestionCard": {
       "description": "A card with one or more questions, answered together.",
       "properties": {
+        "body": {
+          "description": "Optional text above the questions, e.g. a plan to approve: Markdown, up to 4000 bytes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "questions": {
           "description": "1..8 questions, shown in order.",
           "items": {

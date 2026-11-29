@@ -11104,6 +11104,13 @@
             ],
             "description": "Optional heading."
           },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional text above the questions, e.g. a plan to approve: Markdown, up to 4000 bytes."
+          },
           "questions": {
             "type": "array",
             "items": {
