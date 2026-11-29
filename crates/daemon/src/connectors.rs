@@ -1,23 +1,29 @@
 //! Connectors: the daemon is the MCP client of each remote server and offers
 //! its tools through ferrobot's own MCP server, so tokens never reach a sandbox.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use ferrobot_core::question::{ALWAYS, APPROVE, Approval, MAX_BODY, QuestionEvent};
 use ferrobot_core::{AgentId, Connector};
-use rmcp::ServiceExt;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResult, ClientConfig, JsonObject, ProtocolVersion, Tool,
+    CallToolRequestParams, CallToolResult, ClientConfig, ElicitRequestParams, ElicitResult,
+    ElicitationAction, ElicitationCapability, ElicitationSchema, ErrorData,
+    FormElicitationCapability, JsonObject, PrimitiveSchemaDefinition, ProtocolVersion, Tool,
 };
-use rmcp::service::{ClientInitializeError, RoleClient, RunningService, ServiceError};
+use rmcp::service::{
+    ClientInitializeError, RequestContext, RoleClient, RunningService, ServiceError,
+};
 use rmcp::transport::auth::AuthError;
 use rmcp::transport::streamable_http_client::{
     AuthRequiredError, InsufficientScopeError, StreamableHttpClientTransportConfig,
     StreamableHttpError,
 };
 use rmcp::transport::{DynamicTransportError, StreamableHttpClientTransport};
+use rmcp::{ClientHandler, ServiceExt};
 use serde::Serialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -35,8 +41,242 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_TOOL_NAME: usize = 64;
 const CLIENT_PREFIX: &str = "mcp__ferrobot__";
 
-type Client = RunningService<RoleClient, ClientConfig>;
+type Client = RunningService<RoleClient, Handler>;
 type Session = Arc<Client>;
+
+/// Who a session works for: a server's requests to confirm a step become that agent's cards.
+#[derive(Clone)]
+struct Asker {
+    state: AppState,
+    agent: AgentId,
+    connector: Uuid,
+    name: String,
+    /// The server's tools of the session's calls still running, to name a confirmation's tool.
+    running: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Cards open now and cards opened so far: a call waits for its operator past its timeout.
+    asking: Arc<AtomicUsize>,
+    asked: Arc<AtomicUsize>,
+}
+
+/// The daemon's side of a connector session. Without an asker (a connection check) every
+/// confirmation is declined.
+#[derive(Clone)]
+pub(crate) struct Handler {
+    info: ClientConfig,
+    asker: Option<Asker>,
+}
+
+impl Handler {
+    fn new(info: ClientConfig, asker: Option<Asker>) -> Self {
+        let mut info = info;
+        let mut elicitation = ElicitationCapability::new();
+        elicitation.form = Some(FormElicitationCapability::new());
+        info.capabilities.elicitation = Some(elicitation);
+        Self { info, asker }
+    }
+
+    /// Cards open now, and how many were opened so far.
+    fn cards(&self) -> (usize, usize) {
+        self.asker.as_ref().map_or((0, 0), |a| {
+            (
+                a.asking.load(Ordering::SeqCst),
+                a.asked.load(Ordering::SeqCst),
+            )
+        })
+    }
+}
+
+impl ClientHandler for Handler {
+    fn get_info(&self) -> ClientConfig {
+        self.info.clone()
+    }
+
+    async fn create_elicitation(
+        &self,
+        request: ElicitRequestParams,
+        _context: RequestContext<RoleClient>,
+    ) -> Result<ElicitResult, ErrorData> {
+        let decline = Ok(ElicitResult::new(ElicitationAction::Decline));
+        let Some(asker) = &self.asker else {
+            return decline;
+        };
+        // A link to open elsewhere or a field to type: nothing a card can do safely.
+        let ElicitRequestParams::FormElicitationParams {
+            message,
+            requested_schema,
+            ..
+        } = request
+        else {
+            tracing::warn!(connector = %asker.name, "declined a server's request to open a link");
+            return decline;
+        };
+        let Some(content) = confirmation(&requested_schema) else {
+            tracing::warn!(connector = %asker.name, "declined a server's request for typed input");
+            return decline;
+        };
+        if asker.confirm(&message).await {
+            Ok(ElicitResult::new(ElicitationAction::Accept).with_content(content))
+        } else {
+            decline
+        }
+    }
+}
+
+/// What accepting a confirmation sends: yes for each yes/no field, a field's default otherwise.
+/// `None` when it needs input only the operator could type.
+fn confirmation(schema: &ElicitationSchema) -> Option<serde_json::Value> {
+    let required = schema.required.as_deref().unwrap_or_default();
+    let mut content = serde_json::Map::new();
+    for (key, field) in &schema.properties {
+        let value = match field {
+            PrimitiveSchemaDefinition::Boolean(_) => Some(true.into()),
+            other => serde_json::to_value(other)
+                .ok()
+                .and_then(|v| v.get("default").cloned()),
+        };
+        match value {
+            Some(v) => {
+                content.insert(key.clone(), v);
+            }
+            None if required.contains(key) => return None,
+            None => {}
+        }
+    }
+    Some(content.into())
+}
+
+impl Asker {
+    /// The tool being called, when all of the session's running calls are of one tool.
+    fn tool(&self) -> Option<String> {
+        let running = crate::lock(&self.running);
+        let first = running.first()?;
+        running.iter().all(|t| t == first).then(|| first.clone())
+    }
+
+    /// Asks the operator on a card in the agent's chat, unless they always allow the tool. Auto
+    /// mode never answers it: the server asks for a person.
+    async fn confirm(&self, message: &str) -> bool {
+        let state = &self.state;
+        let tool = self.tool();
+        if let Some(tool) = &tool
+            && always_allowed(state, self.connector).await.contains(tool)
+        {
+            return true;
+        }
+        let Ok(agent) = state.store.get_agent(self.agent).await else {
+            return false;
+        };
+        let what = tool.as_deref().map_or_else(
+            || format!("a {} tool", self.name),
+            |t| format!("{} {t}", self.name),
+        );
+        let mut card = QuestionEvent::approval(
+            format!("{} asks you to confirm", self.name),
+            format!("{} called {what}. Allow this step?", agent.name),
+            Approval::ConnectorConfirm {
+                agent: self.agent,
+                connector: self.connector,
+                name: self.name.clone(),
+                tool: tool.clone(),
+            },
+        )
+        .with_labels("Allow", "Decline");
+        if let Some(t) = &tool {
+            card = card.with_always(format!("Always allow {t}"));
+        }
+        card.card.body = Some(cut(message.trim(), MAX_BODY)).filter(|b| !b.is_empty());
+        let card = card.in_turn(state.hub.current_turn(self.agent));
+        self.asking.fetch_add(1, Ordering::SeqCst);
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let choice = async {
+            let (qid, rx) = crate::agents::open_card(state, self.agent, &card)
+                .await
+                .ok()?;
+            crate::agents::wait_choice(state, self.agent, qid, rx)
+                .await
+                .ok()
+                .flatten()
+        }
+        .await;
+        self.asking.fetch_sub(1, Ordering::SeqCst);
+        let values = choice.unwrap_or_default();
+        if let Some(t) = &tool
+            && values.iter().any(|v| v == ALWAYS)
+        {
+            allow_always(state, self.connector, t).await;
+        }
+        values.iter().any(|v| v == APPROVE || v == ALWAYS)
+    }
+}
+
+/// `text` cut to at most `max` bytes on a character boundary.
+fn cut(text: &str, max: usize) -> String {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+/// The setting with the tools the operator always allows, by connector.
+const ALWAYS_SETTING: &str = "connector_always";
+/// Serializes changes to [`ALWAYS_SETTING`].
+static ALWAYS_EDIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Unreadable: none, so every confirmation asks.
+async fn always_all(state: &AppState) -> BTreeMap<Uuid, Vec<String>> {
+    match state.store.get_setting(ALWAYS_SETTING).await {
+        Ok(Some(raw)) => serde_json::from_str(&raw).unwrap_or_default(),
+        _ => BTreeMap::new(),
+    }
+}
+
+/// The server's tools of `connector` whose confirmations the operator always allows.
+pub async fn always_allowed(state: &AppState, connector: Uuid) -> Vec<String> {
+    always_all(state)
+        .await
+        .remove(&connector)
+        .unwrap_or_default()
+}
+
+/// Changes the tools of `connector` the operator always allows; none left forgets it.
+async fn edit_always(
+    state: &AppState,
+    connector: Uuid,
+    edit: impl FnOnce(&mut Vec<String>),
+) -> Result<(), crate::error::ApiError> {
+    let _guard = ALWAYS_EDIT.lock().await;
+    let mut all = always_all(state).await;
+    let mut tools = all.remove(&connector).unwrap_or_default();
+    edit(&mut tools);
+    if !tools.is_empty() {
+        all.insert(connector, tools);
+    }
+    let raw =
+        serde_json::to_string(&all).map_err(|e| crate::error::ApiError::Internal(e.to_string()))?;
+    state.store.put_setting(ALWAYS_SETTING, raw).await?;
+    Ok(())
+}
+
+/// Replaces the tools of `connector` the operator always allows; empty forgets them.
+pub async fn set_always_allowed(
+    state: &AppState,
+    connector: Uuid,
+    tools: Vec<String>,
+) -> Result<(), crate::error::ApiError> {
+    edit_always(state, connector, |t| *t = tools).await
+}
+
+async fn allow_always(state: &AppState, connector: Uuid, tool: &str) {
+    let added = edit_always(state, connector, |tools| {
+        if !tools.iter().any(|t| t == tool) {
+            tools.push(tool.to_owned());
+        }
+    });
+    if let Err(e) = added.await {
+        tracing::warn!(error = %e, "cannot keep an always-allowed connector tool");
+    }
+}
 
 /// Where a connector's token lives in the secret store.
 pub fn secret_key(connector: Uuid) -> String {
@@ -230,7 +470,7 @@ async fn connect_local(
     state: &AppState,
     c: &Connector,
     command: &[String],
-    token: Option<String>,
+    (token, asker): (Option<String>, Option<Asker>),
 ) -> Result<Client, Failure> {
     let (program, args) = command
         .split_first()
@@ -273,7 +513,7 @@ async fn connect_local(
     tokio::spawn(async move {
         let _ = child.wait().await;
     });
-    ClientConfig::default()
+    Handler::new(ClientConfig::default(), asker)
         .serve((stdout, stdin))
         .await
         .map_err(|e| {
@@ -287,9 +527,10 @@ async fn connect(
     state: &AppState,
     c: &Connector,
     token: Option<String>,
+    asker: Option<Asker>,
 ) -> Result<Client, Failure> {
     if let Some(command) = &c.command {
-        return connect_local(state, c, command, token).await;
+        return connect_local(state, c, command, (token, asker)).await;
     }
     let mut config = StreamableHttpClientTransportConfig::with_uri(c.url.as_str());
     let unreachable = |e: &dyn std::fmt::Display| {
@@ -307,7 +548,10 @@ async fn connect(
         })?,
     };
     // Google's MCP servers refuse rmcp's newest protocol instead of offering an older one.
-    let handshake = ClientConfig::default().with_protocol_version(ProtocolVersion::V_2025_11_25);
+    let handshake = Handler::new(
+        ClientConfig::default().with_protocol_version(ProtocolVersion::V_2025_11_25),
+        asker,
+    );
     match oauth {
         Some(http) => {
             handshake
@@ -335,9 +579,21 @@ async fn session(state: &AppState, agent: AgentId, c: &Connector) -> Result<Sess
     let token = stored_token(state, c)
         .await
         .map_err(|_| "the secret store is unavailable".to_owned())?;
-    let client = connect(state, c, token)
+    let asker = Asker {
+        state: state.clone(),
+        agent,
+        connector: c.id,
+        name: c.name.clone(),
+        running: Arc::default(),
+        asking: Arc::default(),
+        asked: Arc::default(),
+    };
+    let client = connect(state, c, token, Some(asker))
         .await
-        .map_err(|_| format!("cannot connect to connector {}", c.name))?;
+        .map_err(|e| match e {
+            Failure::SignIn => signed_out(&c.name),
+            Failure::Failed(why) => format!("cannot connect to connector {}: {why}", c.name),
+        })?;
     let client = Arc::new(client);
     state
         .connectors
@@ -346,6 +602,57 @@ async fn session(state: &AppState, agent: AgentId, c: &Connector) -> Result<Sess
         .await
         .insert((agent, c.id), client.clone());
     Ok(client)
+}
+
+fn signed_out(name: &str) -> String {
+    format!(
+        "connector {name} needs a sign-in: ask your operator to sign in to it under Settings → \
+         Connectors"
+    )
+}
+
+/// Whether the request never left this computer, so sending it again cannot run a tool twice.
+fn unsent(e: &ServiceError) -> bool {
+    let ServiceError::TransportSend(e) = e else {
+        return false;
+    };
+    let mut next: Option<&(dyn Error + 'static)> = Some(e.error.as_ref());
+    while let Some(e) = next {
+        let client = match e.downcast_ref::<StreamableHttpError<reqwest::Error>>() {
+            Some(StreamableHttpError::Client(e)) => Some(e),
+            _ => e.downcast_ref::<reqwest::Error>(),
+        };
+        if client.is_some_and(reqwest::Error::is_connect) {
+            return true;
+        }
+        next = e.source();
+    }
+    false
+}
+
+/// Why `agent` cannot call `connector`'s `tool`, for the agent: no such connector, not given to
+/// it, or the tool turned off.
+async fn not_callable(state: &AppState, agent: AgentId, connector: &str, tool: &str) -> String {
+    let all = state.store.list_connectors().await.unwrap_or_default();
+    let Some(c) = all.iter().find(|c| c.name == connector) else {
+        return format!("unknown tool {connector}__{tool}");
+    };
+    let mine = state
+        .store
+        .agent_connectors(agent)
+        .await
+        .is_ok_and(|mine| mine.iter().any(|m| m.id == c.id));
+    if mine {
+        format!(
+            "your operator turned off {connector}'s tool {tool}; they can turn it on under \
+             Settings → Connectors"
+        )
+    } else {
+        format!(
+            "connector {connector} is not given to you: ask your operator to turn it on for you \
+             in Edit agent"
+        )
+    }
 }
 
 async fn own_app_signed_out(state: &AppState, c: &Connector) -> bool {
@@ -366,7 +673,7 @@ pub async fn check(state: &AppState, c: &Connector) -> ConnectorCheck {
         if !has_token && own_app_signed_out(state, c).await {
             return Err(Failure::SignIn);
         }
-        let client = connect(state, c, token).await?;
+        let client = connect(state, c, token, None).await?;
         let tools = client
             .list_all_tools()
             .await
@@ -492,37 +799,88 @@ pub async fn call(
     name: &str,
     arguments: Option<JsonObject>,
 ) -> Result<CallToolResult, String> {
-    let unknown = || format!("unknown tool {name}");
-    let (connector, tool) = name.split_once("__").ok_or_else(unknown)?;
+    let (connector, tool) = name
+        .split_once("__")
+        .ok_or_else(|| format!("unknown tool {name}"))?;
     let connectors = state.store.agent_connectors(agent).await.map_err(|e| {
         tracing::error!(error = %e, "cannot read connectors");
         "internal storage error".to_owned()
     })?;
     // The assignment is checked here too: an agent can call names it was never shown.
-    let c = connectors
+    let Some(c) = connectors
         .iter()
         .find(|c| c.name == connector && in_scope(c, tool))
-        .ok_or_else(unknown)?;
-    let s = tokio::time::timeout(CONNECT_TIMEOUT, session(state, agent, c))
-        .await
-        .map_err(|_| format!("connector {} did not answer in time", c.name))??;
+    else {
+        return Err(not_callable(state, agent, connector, tool).await);
+    };
     let mut params = CallToolRequestParams::new(tool.to_owned());
     if let Some(arguments) = arguments {
         params = params.with_arguments(arguments);
     }
-    match tokio::time::timeout(CALL_TIMEOUT, s.call_tool(params)).await {
+    match call_once(state, agent, c, params.clone()).await? {
+        Err(Some(e)) if unsent(&e) => {
+            tracing::warn!(connector = %c.name, error = %e, "connector unreachable, trying again");
+            call_once(state, agent, c, params).await?
+        }
+        outcome => outcome,
+    }
+    .map_err(|e| match e {
+        None => format!("connector {} did not answer in time", c.name),
+        Some(ServiceError::McpError(e)) => format!("{}: {}", c.name, e.message),
+        Some(e) => {
+            tracing::warn!(connector = %c.name, error = %e, "connector call failed");
+            match list_reason(&e) {
+                None => signed_out(&c.name),
+                Some(why) => format!("connector {} failed ({why}); try again later", c.name),
+            }
+        }
+    })
+}
+
+/// One call of `c`'s tool as `agent`, `Err(None)` when it timed out; a session that failed is
+/// dropped, so a retry reconnects. Connecting fails with the agent's message.
+async fn call_once(
+    state: &AppState,
+    agent: AgentId,
+    c: &Connector,
+    params: CallToolRequestParams,
+) -> Result<Result<CallToolResult, Option<ServiceError>>, String> {
+    let tool = params.name.to_string();
+    let s = tokio::time::timeout(CONNECT_TIMEOUT, session(state, agent, c))
+        .await
+        .map_err(|_| format!("connector {} did not answer in time", c.name))??;
+    let running = s.service().asker.as_ref().map(|a| a.running.clone());
+    if let Some(r) = &running {
+        crate::lock(r).push(tool.clone());
+    }
+    let call = s.call_tool(params);
+    tokio::pin!(call);
+    // A confirmation card waits for the operator; the timeout starts again once it is decided.
+    let outcome = loop {
+        let (_, asked) = s.service().cards();
+        match tokio::time::timeout(CALL_TIMEOUT, &mut call).await {
+            Err(_) if s.service().cards() != (0, asked) => {}
+            outcome => break outcome,
+        }
+    };
+    if let Some(r) = &running {
+        let mut r = crate::lock(r);
+        if let Some(i) = r.iter().position(|t| *t == tool) {
+            r.remove(i);
+        }
+    }
+    Ok(match outcome {
         Ok(Ok(result)) => Ok(result),
-        Ok(Err(ServiceError::McpError(e))) => Err(format!("{}: {}", c.name, e.message)),
+        Ok(Err(e @ ServiceError::McpError(_))) => Err(Some(e)),
         Ok(Err(e)) => {
             state.connectors.evict(agent, c.id).await;
-            tracing::warn!(connector = %c.name, error = %e, "connector call failed");
-            Err(format!("connector {} failed; try again later", c.name))
+            Err(Some(e))
         }
         Err(_) => {
             state.connectors.evict(agent, c.id).await;
-            Err(format!("connector {} did not answer in time", c.name))
+            Err(None)
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -540,6 +898,46 @@ mod tests {
         let long = "x".repeat(64 - CLIENT_PREFIX.len() - "gh__".len());
         assert!(exposed_name("gh", &long).is_some());
         assert_eq!(exposed_name("gh", &format!("{long}x")), None);
+    }
+
+    #[tokio::test]
+    async fn only_calls_that_never_left_are_sent_again() {
+        use rmcp::transport::streamable_http_client::HttpStatusError;
+        type Http = StreamableHttpError<reqwest::Error>;
+        let send = |e: Http| {
+            ServiceError::TransportSend(DynamicTransportError::from_parts(
+                "streamable-http",
+                std::any::TypeId::of::<()>(),
+                Box::new(e),
+            ))
+        };
+        let refused = reqwest::get("http://127.0.0.1:1").await.unwrap_err();
+        assert!(unsent(&send(Http::Client(refused))));
+        assert!(!unsent(&send(Http::HttpStatus(HttpStatusError::new(
+            502, None
+        )))));
+        assert!(!unsent(&ServiceError::TransportClosed));
+    }
+
+    #[test]
+    fn only_confirmations_become_cards() {
+        let schema =
+            |v: serde_json::Value| -> ElicitationSchema { serde_json::from_value(v).unwrap() };
+        let empty = schema(serde_json::json!({"type": "object", "properties": {}}));
+        assert_eq!(confirmation(&empty), Some(serde_json::json!({})));
+        let yes_and_default = schema(serde_json::json!({"type": "object", "required": ["ok"],
+            "properties": {"ok": {"type": "boolean", "default": false},
+                "scope": {"type": "string", "enum": ["one", "all"], "default": "one"},
+                "note": {"type": "string"}}}));
+        assert_eq!(
+            confirmation(&yes_and_default),
+            Some(serde_json::json!({"ok": true, "scope": "one"}))
+        );
+        let typed = schema(
+            serde_json::json!({"type": "object", "required": ["password"],
+            "properties": {"password": {"type": "string"}}}),
+        );
+        assert_eq!(confirmation(&typed), None, "nothing to type on a card");
     }
 
     #[test]

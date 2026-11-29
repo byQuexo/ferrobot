@@ -1797,3 +1797,71 @@ A review of the release before it shipped changed these decisions:
   set them refuses the runner through the old-runner path (held 30 s, one notice); failing to
   lift them only logs. Operator-configured installs and the default skills run at provisioning,
   before the first hello.
+
+## Bug report: connectors, routines, files, thinking level (2026-11-29)
+
+- **Connector confirmations** (MCP elicitation): Gmail's server refused reads because ferrobot
+  declared no elicitation support. The daemon's client now declares form elicitation; each
+  session belongs to one agent and connector, so a request becomes an approval card in that
+  agent's chat. Only yes/no forms (no fields, booleans, fields with a default) become cards: a
+  field to type in could ask for a key, which no card does, and URL mode is declined.
+  Auto mode never answers them (the server asks for a person); Discord allows once or declines.
+- **Always allow** is per connector and tool (Tim chose that over per connector, so sending
+  tools still ask), for every agent, kept in the `connector_always` setting and dropped with the
+  connector, and when its URL or OAuth app changes (it may be another server by then). The tool is named only when every call running in the session is of one tool;
+  otherwise the card offers no "always". The approval channel now carries the chosen values, so
+  the waiting call can tell Always from Allow. A call waiting on a card does not time out: its
+  120 s start again once the card is decided.
+- **Retries**: rmcp already re-initializes a session the server expired (HTTP 404). A call is
+  sent again only when its connection could not be opened at all (`is_connect`), the one case
+  where the tool cannot have run; a 5xx or a dropped stream is never resent, since Gmail's tools
+  include sending mail. The daemon log on Tim's Mac no longer held the report's failures.
+- **Re-added connectors**: deleting one remembers its agents by name (`connector_removed`); a new
+  connector of that name offers to give it back. Not automatic: the new one may be another server.
+- **Thinking level**: one enum (`low` to `max`) passed through as each API's own effort field by
+  the model proxy, plus `--effort` for Claude Code. No per-model clamping: every provider says
+  the levels depend on the model, and a stale model table would refuse valid levels. Unset leaves
+  the request untouched. The call model has its own level; in a call with a call model, only that
+  one applies. On the Claude APIs only requests for the agent's own model (or call model) get it:
+  Claude Code inside the SDK also calls a small model for side work (WebFetch summaries), and
+  older Haiku models refuse an effort level. With no model chosen anywhere, Haiku requests are
+  skipped. An agent's created agent may get any level (cost, not security), shown on the card.
+- **Files between agents** go into the recipient's `uploads/` under a fresh name, like the
+  operator's uploads; both now refuse a linked `workspace` or `uploads/`, which could otherwise put
+  a file into a harness's settings folder. A check-then-write race remains (best effort).
+- **Shared file in place**: a new `file` event with `replaces`, hidden-card logic in the app,
+  like reactions; no event is edited or deleted.
+- **Work cut off by a call's end**: only a turn that had used a tool gets a "carry on" message in
+  its chat; a turn that was only talking does not. The message is the operator's (`Sender::User`,
+  like task continuations) but hidden behind a `carried_on` line, so it never shows as theirs.
+- Not built from the report: live connector data in shared pages (a page calling connector tools
+  is a way out for data), and the agents' feature requests, listed for Tim instead.
+
+## The agents' feature requests from the same report (2026-11-29)
+
+- **Images in `read_file`** (Claude Code only; the other drivers read files with their own
+  tools): told apart by their first bytes, not the name, and only the four types the Claude API
+  takes. Up to 3.75 MB, so the base64 stays within the API's 5 MB per image; bigger ones get a
+  note to make a smaller copy.
+- **`list_agents` shows tool groups and connector names**, never a connector's URL or command,
+  and still only the caller's own instructions.
+- **Commands**: changing one is the same card as adding one (`replaces`, like routines), since its
+  prompt is later sent in the operator's name, so Auto mode and Discord never decide it. An agent
+  may suggest a change to any command, the operator's own included; the card protects them. It
+  deletes only commands it offered, without a card, like its own routines; the operator's own and
+  other agents' stay, so a command never disappears from the operator's box without their word.
+  A change keeps the command's place in the list and who offered it.
+- **Reactions in group chats**: agents never saw room line ids, so each line they read in a group
+  is led by `[#id]`; voice calls keep plain lines (they are read aloud). A reaction is an event of
+  the reacting agent (`line_reaction`, no new table), read back per room with `json_extract`; the
+  events table has no index on `kind`, fine at today's sizes. Only lines by someone else, in a
+  group the agent is in.
+- **Your reactions in a group** are kept as an event of the agent whose line it is
+  (`user_line_reaction`), since events belong to an agent; they go when that agent does. Unlike in
+  its chat, the agent is not told: a note would start a turn outside the group's order.
+- **Claude Code keeps an old tool schema in a resumed session.** It loads an MCP tool's schema once
+  (tool search) and the session keeps that copy, so after an update a long-running agent can still
+  see `react` with a required `message_id` and no `line_id`, while the daemon checks the new one.
+  Not fixable from ferrobot; the group note spells out the call, and `react` answers a line's
+  number passed as `message_id` with "use line_id". Agents find old lines' numbers with
+  `read_group` (Team group), since lines they read before the update came without numbers.

@@ -5,6 +5,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use ferrobot_core::question::{
@@ -45,6 +46,11 @@ pub(crate) struct ConnectorView {
     /// The last connection check; `null` until one ran since the daemon
     /// started or the connector changed.
     check: Option<ConnectorCheck>,
+    /// The server's tools whose confirmations are allowed without a card ("Always allow").
+    always_allowed: Vec<String>,
+    /// Agents that had a deleted connector of this name and don't have this one: offer to give
+    /// it back (`POST /v1/connectors/{id}/previous-agents`).
+    previous_agents: Vec<AgentId>,
 }
 
 async fn view(state: &AppState, connector: Connector) -> Result<ConnectorView, ApiError> {
@@ -54,6 +60,8 @@ async fn view(state: &AppState, connector: Connector) -> Result<ConnectorView, A
         .await
         .map_err(|e| ApiError::Internal(format!("secret store: {e}")))?;
     let check = state.connectors.check(connector.id);
+    let always_allowed = crate::connectors::always_allowed(state, connector.id).await;
+    let previous_agents = previous_agents(state, &connector).await?;
     Ok(ConnectorView {
         connector,
         has_token,
@@ -65,7 +73,49 @@ async fn view(state: &AppState, connector: Connector) -> Result<ConnectorView, A
         issuer: client.issuer,
         redirect_uri: oauth::redirect_uri(state),
         check,
+        always_allowed,
+        previous_agents,
     })
+}
+
+/// Agents that had a deleted connector, by its name, until the operator decides on a new one.
+const REMOVED_SETTING: &str = "connector_removed";
+static REMOVED_EDIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn removed(state: &AppState) -> BTreeMap<String, Vec<AgentId>> {
+    match state.store.get_setting(REMOVED_SETTING).await {
+        Ok(Some(raw)) => serde_json::from_str(&raw).unwrap_or_default(),
+        _ => BTreeMap::new(),
+    }
+}
+
+async fn edit_removed(
+    state: &AppState,
+    edit: impl FnOnce(&mut BTreeMap<String, Vec<AgentId>>),
+) -> Result<(), ApiError> {
+    let _guard = REMOVED_EDIT.lock().await;
+    let mut all = removed(state).await;
+    edit(&mut all);
+    let raw = serde_json::to_string(&all).map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(state.store.put_setting(REMOVED_SETTING, raw).await?)
+}
+
+/// The agents still here that had a deleted connector named like `c` and don't have `c`.
+async fn previous_agents(state: &AppState, c: &Connector) -> Result<Vec<AgentId>, ApiError> {
+    let Some(agents) = removed(state).await.remove(&c.name) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for agent in agents {
+        if state.store.get_agent(agent).await.is_err() {
+            continue;
+        }
+        let has = state.store.agent_connectors(agent).await?;
+        if !has.iter().any(|h| h.id == c.id) {
+            out.push(agent);
+        }
+    }
+    Ok(out)
 }
 
 /// Characters that can make a card show something other than what runs: controls, line breaks,
@@ -521,6 +571,9 @@ pub(crate) struct UpdateConnector {
     #[serde(default, deserialize_with = "explicit")]
     #[schema(value_type = Option<String>)]
     issuer: Option<Option<String>>,
+    /// The server's tools whose confirmations are allowed without a card; `[]` asks again for
+    /// every one.
+    always_allowed: Option<Vec<String>>,
 }
 
 /// Edits a connector. Open sessions with it are closed and it is checked again.
@@ -577,13 +630,26 @@ pub(crate) async fn update_connector(
         client.scopes = clean_scopes(&scopes)?;
     }
     check_app(&mut client)?;
+    if let Some(tools) = &req.always_allowed {
+        if tools.len() > 64 {
+            return Err(ApiError::BadRequest(
+                "at most 64 always-allowed tools".into(),
+            ));
+        }
+        for t in tools {
+            printable(t, "a tool name", 128)?;
+        }
+    }
     state.store.update_connector(c.clone()).await?;
     if client != old_client {
         oauth::set_client_config(&state, id, &client).await?;
     }
-    // OAuth tokens belong to the old server or OAuth app.
+    // OAuth tokens belong to the old server or OAuth app, and so do the confirmations allowed.
     if moved {
         oauth::forget_tokens(&state, id).await?;
+    }
+    if let Some(tools) = req.always_allowed.or_else(|| moved.then(Vec::new)) {
+        crate::connectors::set_always_allowed(&state, id, tools).await?;
     }
     if let Some(token) = token {
         super::providers::set_secret(&state, &secret_key(id), token).await?;
@@ -613,9 +679,67 @@ pub(crate) async fn delete_connector(
         .secrets
         .delete(&oauth::client_key(id))
         .await?;
+    let mut had = Vec::new();
+    for agent in state.store.list_agents().await? {
+        if state
+            .store
+            .agent_connectors(agent.id)
+            .await?
+            .iter()
+            .any(|h| h.id == id)
+        {
+            had.push(agent.id);
+        }
+    }
     state.store.delete_connector(id).await?;
     state.connectors.evict_connector(id).await;
+    crate::connectors::set_always_allowed(&state, id, Vec::new()).await?;
+    if !had.is_empty() {
+        edit_removed(&state, |all| {
+            all.insert(c.name.clone(), had);
+        })
+        .await?;
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct PreviousAgents {
+    /// `true` gives the connector to `previous_agents`; `false` only forgets them.
+    give_back: bool,
+}
+
+/// Gives a connector to the agents that had a deleted one of its name, or forgets them.
+#[utoipa::path(post, path = "/v1/connectors/{id}/previous-agents", tag = "connectors",
+    params(("id" = String, Path, description = "Connector id (UUID)")),
+    request_body = PreviousAgents,
+    responses((status = 200, body = ConnectorView),
+        (status = 404, description = "Unknown connector", body = ErrorBody)))]
+pub(crate) async fn give_back_connector(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<PreviousAgents>,
+) -> ApiResult<ConnectorView> {
+    let c = state.store.get_connector(parse_cid(&id)?).await?;
+    if req.give_back {
+        for agent in previous_agents(&state, &c).await? {
+            let mut ids: Vec<Uuid> = state
+                .store
+                .agent_connectors(agent)
+                .await?
+                .into_iter()
+                .map(|h| h.id)
+                .collect();
+            ids.push(c.id);
+            assign(&state, agent, ids).await?;
+            state.publish_agent(agent).await;
+        }
+    }
+    edit_removed(&state, |all| {
+        all.remove(&c.name);
+    })
+    .await?;
+    Ok(Json(view(&state, c).await?))
 }
 
 /// Ids of the connectors the agent may use.

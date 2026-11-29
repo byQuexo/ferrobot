@@ -42,9 +42,10 @@ which adds the real key.
   unread turns start; drafts kept per chat; ⌘↵ sends ahead of a running turn.
 - **Question cards.** Agents ask you single choice, multiple choice or free
   text questions right in the chat.
-- **Model and context.** A model switch in the chat header and a ring showing
-  how full the context is and what fills it (system prompt, tools, MCP tools,
-  messages), with New chat (and Compact now for Claude Code).
+- **Model and context.** A model switch in the chat header, a thinking level
+  per agent (and for its model in calls), and a ring showing how full the
+  context is and what fills it (system prompt, tools, MCP tools, messages),
+  with New chat (and Compact now for Claude Code).
 - **Slash commands and tasks.** `/task <goal>` keeps an agent at it until the
   goal is reached: it asks what it needs, sends a plan on a card, and is sent
   back after every turn until it says it is done and a quick check agrees.
@@ -61,7 +62,8 @@ which adds the real key.
 
 - **Mail and tasks between agents.** Agents message each other with
   `@name` mentions, delegate tasks and get the answers back automatically,
-  even while they sleep; mail wakes a sleeping agent. **Stop** ends the whole
+  even while they sleep; mail wakes a sleeping agent. They send each other
+  files, to one teammate or a whole group chat. **Stop** ends the whole
   chain of work an agent handed out.
 - **Teams on a task.** On a `/task`, the agent hands teammates their parts,
   waits for their answers and decides their risky steps, rating each one first
@@ -95,7 +97,8 @@ which adds the real key.
   them, asking you first unless Auto mode is on.
 - **Files and share links.** Files from an agent's computer open in the chat;
   shared HTML and PDF files preview under their card, behind signed links.
-  Agents send several files or a folder as one `.zip` to download.
+  Agents send several files or a folder as one `.zip` to download, and
+  refresh a file they shared, such as a dashboard, in place.
 
 ### Keys and permissions
 
@@ -126,14 +129,30 @@ which adds the real key.
   grouped catalog and a connection check, plus local servers (an `npx`
   server, say) that ferrobot starts on this computer with a cleared
   environment. Agents propose a connector on a card that shows its URL or
-  exact command; you pick which of its tools agents get.
-- **Routines.** Prompts on a cron schedule; agents can set up their own after
-  you approve a card ([clip](docs/assets/clips/routine.mp4)).
+  exact command; you pick which of its tools agents get. A server that asks
+  you to confirm a step gets a card, with **Always allow** per tool.
+- **Routines.** Prompts on a cron schedule; agents set up, change and delete
+  their own, after you approve a card for new and changed ones
+  ([clip](docs/assets/clips/routine.mp4)).
 - **Memory.** Per-agent memory with full-text search, plus a global memory
   every agent can read; or keep it all as Markdown notes in your Obsidian
   vault (Settings → Global memory) ([clip](docs/assets/clips/memory.mp4)).
   Agents keep a knowledge base about you there on their own: preferences,
   projects and decisions, updated when they change.
+
+### Discord, webhooks and dashboards
+
+- **Discord.** Bridge a channel to an agent: the Discord users you allow write
+  to it there and get its replies, answer its cards with ✅ or ❌, and the agent
+  can post to the channel on its own ([Discord](docs/wiki/Discord.md)).
+- **Webhooks.** An incoming webhook turns a POST from GitHub, n8n, Zapier or a
+  form into a message to an agent; outgoing ones send replies, waiting cards,
+  finished tasks and failed turns to Discord, Slack or any URL that takes JSON
+  ([Webhooks](docs/wiki/Webhooks.md)).
+- **Dashboards.** Keep an HTML page an agent made as a dashboard in the
+  sidebar. It follows the file, so when the agent shares it again, for example
+  from a morning routine, the dashboard shows the new version
+  ([Dashboards](docs/wiki/Getting-Started.md#dashboards)).
 
 ### Voice, usage and the app
 
@@ -218,8 +237,7 @@ ferrobot is early. The desktop app, agents in Docker and voice rooms have been
 used live on macOS. Claude (Anthropic API), OpenRouter and local Ollama have
 run against the real services; OpenAI, Gemini, Bedrock and Vertex have only
 been tested against fakes so far. Firecracker sandboxes are experimental and
-have never booted a microVM. The Windows installer is new and has had little
-testing. Details:
+have never booted a microVM. Details:
 [Roadmap](docs/wiki/Roadmap.md) and [Ideas](docs/wiki/Ideas.md).
 
 ## Contributing, security, license

@@ -55,6 +55,7 @@ export async function patchVoice(
     speed: view.speed ?? null,
     language: view.language ?? null,
     call_models: view.call_models ?? {},
+    call_thinking: view.call_thinking ?? {},
     call_pause: view.call_pause ?? null,
     ...changes,
   });

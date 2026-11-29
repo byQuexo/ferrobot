@@ -9,6 +9,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use ferrobot_core::AgentId;
 use ferrobot_sandbox::{ExecRequest, SandboxError, SandboxPath};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -345,16 +346,36 @@ pub(crate) async fn upload(
         ));
     }
     let id = parse_id(&id)?;
-    lifecycle::ensure_awake(&state, id).await?;
-    state.hub.touch(id);
-    let agent = state.store.get_agent(id).await?;
-    let handle = lifecycle::sandbox_handle(&agent)?;
+    let path = put_upload(&state, id, &q.name, &body).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(Upload {
+            path,
+            size: body.len() as u64,
+        }),
+    ))
+}
+
+/// Writes `body` into `agent`'s workspace folder `uploads/` under a name no file there has,
+/// waking its computer if it sleeps; the path relative to the workspace.
+pub(crate) async fn put_upload(
+    state: &AppState,
+    agent: AgentId,
+    name: &str,
+    body: &[u8],
+) -> Result<String, ApiError> {
+    lifecycle::ensure_awake(state, agent).await?;
+    state.hub.touch(agent);
+    let record = state.store.get_agent(agent).await?;
+    let handle = lifecycle::sandbox_handle(&record)?;
     let home = state.backend.home();
-    // One exec makes the folder and lists it, so an upload never replaces an earlier one.
+    // One exec makes the folder and lists it, so an upload never replaces an earlier one. A
+    // linked folder could send the file anywhere in the home, e.g. into a harness's settings.
     let mut list = ExecRequest::new([
         "sh",
         "-c",
-        "mkdir -p workspace/uploads && ls -A workspace/uploads",
+        "[ ! -L workspace ] && [ ! -L workspace/uploads ] && mkdir -p workspace/uploads \
+         && ls -A workspace/uploads",
     ]);
     // A relative path in the home: the local backend maps only the workdir to its sandbox dir.
     list.workdir = Some(home.clone());
@@ -364,19 +385,13 @@ pub(crate) async fn upload(
         return Err(SandboxError::Other(why).into());
     }
     let taken: HashSet<&str> = listing.stdout.lines().collect();
-    let name = free_name(&safe_name(&q.name), &taken);
+    let name = free_name(&safe_name(name), &taken);
     let path = SandboxPath::parse(&format!(
         "{}/workspace/uploads/{name}",
         home.trim_end_matches('/')
     ))?;
-    state.backend.write_file(&handle, &path, &body).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(Upload {
-            path: format!("uploads/{name}"),
-            size: body.len() as u64,
-        }),
-    ))
+    state.backend.write_file(&handle, &path, body).await?;
+    Ok(format!("uploads/{name}"))
 }
 
 /// The last component of `raw` with only `[A-Za-z0-9._-]` (others become `_`), no leading

@@ -5,7 +5,7 @@ use ferrobot_core::question::{
 };
 use ferrobot_core::{
     Account, Agent, AgentId, AgentName, AvatarCharacter, Cli, ConnectorAuth, Install, MailMessage,
-    Sender, ToolGroup, mention,
+    Sender, ThinkingLevel, ToolGroup, mention,
 };
 use ferrobot_store::StoreError;
 use rmcp::handler::server::tool::{Extension, ToolCallContext};
@@ -84,6 +84,10 @@ pub struct AgentInfo {
     pub instructions: Option<String>,
     /// True for the calling agent itself.
     pub is_you: bool,
+    /// Its tool groups, i.e. what it can do (e.g. `shell`, `files`, `web`, `team`).
+    pub tools: Vec<String>,
+    /// The connectors it has; their tools are `<name>__<tool>`.
+    pub connectors: Vec<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -243,6 +247,10 @@ pub struct CreateAgentArgs {
     pub tools: Option<Vec<ToolGroup>>,
     /// Names of your connectors it gets. Omitted: all of yours.
     pub connectors: Option<Vec<String>>,
+    /// How hard its model (the same as yours) thinks: `low` for quick, simple work up to `max`
+    /// for the hardest problems; higher costs more and takes longer. Omitted: the provider's
+    /// default. Which levels a model takes depends on the model.
+    pub thinking: Option<ThinkingLevel>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -296,6 +304,42 @@ pub struct CreateRoutineResult {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateRoutineArgs {
+    /// The routine's current name.
+    pub name: String,
+    /// A new name; omitted: unchanged.
+    pub new_name: Option<String>,
+    /// A new schedule (cron or `@daily`...); omitted: unchanged.
+    pub schedule: Option<String>,
+    /// A new message for every run; omitted: unchanged.
+    pub prompt: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RoutineNameArgs {
+    /// The routine's name.
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RoutineInfo {
+    pub id: i64,
+    pub name: String,
+    /// Cron expression or alias, in the operator's time zone.
+    pub schedule: String,
+    pub prompt: String,
+    /// Paused by the operator when false.
+    pub enabled: bool,
+    /// RFC 3339; `null` while paused.
+    pub next_run: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RoutineList {
+    pub routines: Vec<RoutineInfo>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct AddCommandArgs {
     /// What follows the `/`: 1-32 of `a-z`, `0-9` and `-`, starting with a letter, e.g.
     /// `weekly-report`. Not `task`.
@@ -315,6 +359,45 @@ pub struct AddCommandResult {
     /// `pending`: waiting for the operator.
     pub status: String,
     pub note: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateCommandArgs {
+    /// The command to change, as `list_commands` shows it (without the `/`).
+    pub name: String,
+    /// A new name (same rules as `add_command`); leave out to keep it.
+    #[serde(default)]
+    pub new_name: Option<String>,
+    /// A new menu line; leave out to keep it.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// A new prompt; leave out to keep it.
+    #[serde(default)]
+    pub prompt: Option<String>,
+    /// Whether it is sent as a task; leave out to keep it.
+    #[serde(default)]
+    pub as_task: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CommandNameArgs {
+    /// The command, as `list_commands` shows it (without the `/`).
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CommandInfo {
+    pub name: String,
+    pub description: String,
+    pub prompt: String,
+    pub as_task: bool,
+    /// You offered it (you can delete it); else it is the operator's or another agent's.
+    pub yours: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CommandList {
+    pub commands: Vec<CommandInfo>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -374,6 +457,32 @@ pub struct ShareFileArgs {
     /// The file on your computer: relative to your workspace (`plan.md`),
     /// below your home (`~/out/report.html`) or absolute.
     pub path: String,
+    /// A new version of a file you shared before from the same path, e.g. a dashboard you
+    /// refresh: its card replaces the old one instead of adding another.
+    #[serde(default)]
+    pub replace: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SendFileArgs {
+    /// A teammate (id or `@name`), or the name of a group chat you are in: every other member
+    /// gets it.
+    pub to: String,
+    /// The file on your computer: relative to your workspace (`build.py`), below your home
+    /// (`~/out/report.pdf`) or absolute. Up to 32 MB; for a folder, send a .zip.
+    pub path: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SendFileResult {
+    /// Who got it and where, relative to their workspace (e.g. `uploads/build.py`).
+    pub sent: Vec<SentFile>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SentFile {
+    pub agent: String,
+    pub path: String,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -385,10 +494,42 @@ pub struct ShareFileResult {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReadGroupArgs {
+    /// The group chat's name; leave out when you are in one group only.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// How many of its newest lines, 1-100 (default 30).
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GroupLineInfo {
+    /// The line's number, for `react` with `line_id`.
+    pub id: i64,
+    /// `operator`, or `@name` of the agent that said it.
+    pub from: String,
+    pub text: String,
+    /// When it was said (RFC 3339).
+    pub at: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GroupTranscript {
+    pub group: String,
+    /// Oldest first.
+    pub lines: Vec<GroupLineInfo>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ReactArgs {
     /// The `#id` of a message your operator sent you, as in "Message #7 from user".
-    pub message_id: i64,
-    /// One emoji, e.g. 👍. It replaces your earlier reaction on that message.
+    #[serde(default)]
+    pub message_id: Option<i64>,
+    /// Instead: the number of a line in a group chat you are in, as in `[#12]`.
+    #[serde(default)]
+    pub line_id: Option<i64>,
+    /// One emoji, e.g. 👍. It replaces your earlier reaction on that message or line.
     pub emoji: String,
 }
 
@@ -773,6 +914,26 @@ impl FerrobotTools {
         .map_err(store_err)
     }
 
+    /// Who gets a file sent to `to`: another agent, or the other members of a group `me` is in.
+    async fn file_recipients(&self, me: AgentId, to: &str) -> Result<Vec<Agent>, ErrorData> {
+        let store = &self.state.store;
+        let groups = store.groups().await.map_err(store_err)?;
+        let group = groups.into_iter().find(|g| {
+            g.name.as_deref() == Some(to.trim().trim_start_matches('#')) && g.members.contains(&me)
+        });
+        let Some(group) = group else {
+            return Ok(vec![self.recipient(me, to).await?]);
+        };
+        let mut out = Vec::new();
+        for id in group.members.into_iter().filter(|id| *id != me) {
+            out.push(store.get_agent(id).await.map_err(store_err)?);
+        }
+        if out.is_empty() {
+            return Err(invalid("nobody else is in that group"));
+        }
+        Ok(out)
+    }
+
     /// Another agent, by id or current name.
     async fn recipient(&self, me: AgentId, to: &str) -> Result<Agent, ErrorData> {
         let recipient = self.agent(to).await?;
@@ -795,6 +956,50 @@ impl FerrobotTools {
 impl FerrobotTools {
     pub fn new(state: McpState) -> Self {
         Self { state }
+    }
+
+    async fn own_routine(
+        &self,
+        me: AgentId,
+        name: &str,
+    ) -> Result<ferrobot_store::Routine, ErrorData> {
+        let name = name.trim();
+        self.state
+            .store
+            .list_routines(me)
+            .await
+            .map_err(store_err)?
+            .into_iter()
+            .find(|r| r.name == name)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "you have no routine named {name}; see list_routines"
+                ))
+            })
+    }
+
+    /// Line `id` of a group chat `me` is in, said by someone else.
+    async fn group_line(
+        &self,
+        me: AgentId,
+        id: i64,
+    ) -> Result<ferrobot_store::RoomLine, ErrorData> {
+        let store = &self.state.store;
+        let line = store
+            .room_line(id)
+            .await
+            .map_err(|_| invalid(format!("there is no line #{id}")))?;
+        let room = store.room(line.room_id).await.map_err(store_err)?;
+        if room.name.is_none() {
+            return Err(invalid(format!("line #{id} is not in a group chat")));
+        }
+        if !room.members.contains(&me) {
+            return Err(invalid(format!("line #{id} is in a group you are not in")));
+        }
+        if line.speaker == Sender::Agent(me) {
+            return Err(invalid(format!("line #{id} is your own")));
+        }
+        Ok(line)
     }
 
     #[tool(
@@ -834,26 +1039,38 @@ impl FerrobotTools {
         }))
     }
 
-    #[tool(description = "List all agents on this ferrobot host with their status and role.")]
+    #[tool(
+        description = "List all agents on this ferrobot host with their status, role, tool \
+        groups and connectors, e.g. to find who can do a task."
+    )]
     async fn list_agents(
         &self,
         Extension(parts): Extension<http::request::Parts>,
     ) -> ToolResult<AgentList> {
         let me = caller(&parts)?.0.id;
-        let agents = self.state.store.list_agents().await.map_err(store_err)?;
-        Ok(Json(AgentList {
-            agents: agents
+        let store = &self.state.store;
+        let agents = store.list_agents().await.map_err(store_err)?;
+        let mut list = Vec::with_capacity(agents.len());
+        for a in agents {
+            let connectors = store
+                .agent_connectors(a.id)
+                .await
+                .map_err(store_err)?
                 .into_iter()
-                .map(|a| AgentInfo {
-                    is_you: a.id == me,
-                    id: a.id.to_string(),
-                    name: a.name.to_string(),
-                    status: a.status.as_str().to_owned(),
-                    description: a.description,
-                    instructions: (a.id == me).then_some(a.instructions),
-                })
-                .collect(),
-        }))
+                .map(|c| c.name)
+                .collect();
+            list.push(AgentInfo {
+                is_you: a.id == me,
+                id: a.id.to_string(),
+                name: a.name.to_string(),
+                status: a.status.as_str().to_owned(),
+                description: a.description,
+                instructions: (a.id == me).then_some(a.instructions),
+                tools: a.tools.iter().map(|g| g.as_str().to_owned()).collect(),
+                connectors,
+            });
+        }
+        Ok(Json(AgentList { agents: list }))
     }
 
     #[tool(
@@ -914,6 +1131,39 @@ impl FerrobotTools {
             queued_for: recipient.name.to_string(),
             agent_id: recipient.id.to_string(),
         }))
+    }
+
+    #[tool(
+        description = "Send a file from your computer to a teammate, or to every other member of \
+        a group chat you are in: it is copied into their workspace folder uploads/ (never over a \
+        file there) and they get a message from you with its path. Up to 32 MB; for several \
+        files or a folder, send a .zip. Each copy is theirs: later changes on either side stay \
+        apart. To show your operator a file, use share_file."
+    )]
+    async fn send_file(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<SendFileArgs>,
+    ) -> ToolResult<SendFileResult> {
+        let me = caller(&parts)?.0.id;
+        let to = self.file_recipients(me, &args.to).await?;
+        let paths = self
+            .state
+            .notifier
+            .send_file(me, to.iter().map(|a| a.id).collect(), args.path)
+            .await
+            .map_err(invalid)?;
+        let mut sent = Vec::with_capacity(to.len());
+        for (agent, path) in to.into_iter().zip(paths) {
+            let body =
+                format!("I sent you a file: it is at {path} in your workspace (your own copy).");
+            self.enqueue(me, agent.id, &body, None, None, false).await?;
+            sent.push(SentFile {
+                agent: agent.name.to_string(),
+                path,
+            });
+        }
+        Ok(Json(SendFileResult { sent }))
     }
 
     #[tool(
@@ -1037,6 +1287,7 @@ impl FerrobotTools {
             character: args.character,
             tools: args.tools,
             connectors: args.connectors,
+            thinking: args.thinking,
         };
         if let Some(task) = &task {
             // Before the operator is asked, so a task too long as stored creates no agent.
@@ -1134,6 +1385,7 @@ impl FerrobotTools {
             name: args.name.trim().to_owned(),
             schedule: args.schedule.trim().to_owned(),
             prompt: args.prompt,
+            replaces: None,
         };
         let name = request.name.clone();
         let outcome = self
@@ -1157,6 +1409,101 @@ impl FerrobotTools {
     }
 
     #[tool(
+        description = "List your routines: name, schedule, the message each run sends you, \
+        and the next run."
+    )]
+    async fn list_routines(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> ToolResult<RoutineList> {
+        let me = caller(&parts)?.0.id;
+        let routines = self
+            .state
+            .store
+            .list_routines(me)
+            .await
+            .map_err(store_err)?;
+        Ok(Json(RoutineList {
+            routines: routines
+                .into_iter()
+                .map(|r| {
+                    // The store's own serde writes it as RFC 3339.
+                    let next_run = serde_json::to_value(&r)
+                        .ok()
+                        .and_then(|v| v["next_run_at"].as_str().map(str::to_owned));
+                    RoutineInfo {
+                        id: r.id,
+                        name: r.name,
+                        schedule: r.schedule,
+                        prompt: r.prompt,
+                        enabled: r.enabled,
+                        next_run,
+                    }
+                })
+                .collect(),
+        }))
+    }
+
+    #[tool(
+        description = "Change one of your routines: its name, schedule or message (fields you \
+        leave out stay). Use it instead of adding a second routine for the same job. Like \
+        create_routine, the operator approves a card first unless Auto mode is on."
+    )]
+    async fn update_routine(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<UpdateRoutineArgs>,
+    ) -> ToolResult<CreateRoutineResult> {
+        let me = caller(&parts)?.0.id;
+        let old = self.own_routine(me, &args.name).await?;
+        let request = RoutineRequest {
+            name: args.new_name.map_or(old.name, |n| n.trim().to_owned()),
+            schedule: args.schedule.map_or(old.schedule, |s| s.trim().to_owned()),
+            prompt: args.prompt.unwrap_or(old.prompt),
+            replaces: Some(old.id),
+        };
+        let name = request.name.clone();
+        let outcome = self
+            .state
+            .notifier
+            .request_routine(me, request)
+            .await
+            .map_err(invalid)?;
+        Ok(Json(match outcome {
+            RoutineRequestOutcome::Created { id, when } => CreateRoutineResult {
+                status: "changed".into(),
+                routine_id: Some(id),
+                note: format!("Changed \"{name}\": {when}."),
+            },
+            RoutineRequestOutcome::Pending { .. } => CreateRoutineResult {
+                status: "pending".into(),
+                routine_id: None,
+                note: PENDING_NOTE.into(),
+            },
+        }))
+    }
+
+    #[tool(
+        description = "Delete one of your routines and its run history. No card: it only \
+        stops work."
+    )]
+    async fn delete_routine(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<RoutineNameArgs>,
+    ) -> ToolResult<Ack> {
+        let me = caller(&parts)?.0.id;
+        let routine = self.own_routine(me, &args.name).await?;
+        self.state
+            .store
+            .delete_routine(routine.id)
+            .await
+            .map_err(store_err)?;
+        self.state.notifier.routines_changed(me);
+        Ok(Json(Ack { ok: true }))
+    }
+
+    #[tool(
         description = "Offer your operator a slash command for their message box: typing \
         `/name rest` sends `prompt` in their name, with `$ARGUMENTS` replaced by `rest`, to \
         whichever agent's chat they are in. Use it when they ask for one or agree to your offer. \
@@ -1174,6 +1521,7 @@ impl FerrobotTools {
             description: args.description,
             prompt: args.prompt,
             as_task: args.as_task,
+            replaces: None,
         };
         self.state
             .notifier
@@ -1184,6 +1532,93 @@ impl FerrobotTools {
             status: "pending".into(),
             note: PENDING_NOTE.into(),
         }))
+    }
+
+    #[tool(
+        description = "List your operator's slash commands: name, menu line, the prompt each \
+        sends and whether you offered it. Look here before add_command, to change one instead of \
+        adding a second."
+    )]
+    async fn list_commands(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> ToolResult<CommandList> {
+        let me = caller(&parts)?.0.id;
+        let commands = self.state.notifier.commands().await.map_err(invalid)?;
+        Ok(Json(CommandList {
+            commands: commands
+                .into_iter()
+                .map(|c| CommandInfo {
+                    yours: c.added_by == Some(me),
+                    name: c.name,
+                    description: c.description,
+                    prompt: c.prompt,
+                    as_task: c.as_task,
+                })
+                .collect(),
+        }))
+    }
+
+    #[tool(
+        description = "Suggest a change to one of your operator's slash commands: its name, menu \
+        line, prompt or whether it is sent as a task (fields you leave out stay). Like \
+        add_command, they always see a card with the full new prompt first; a message tells you \
+        whether they took it. Finish your turn after asking."
+    )]
+    async fn update_command(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<UpdateCommandArgs>,
+    ) -> ToolResult<AddCommandResult> {
+        let me = caller(&parts)?.0.id;
+        let name = args.name.trim().trim_start_matches('/');
+        let old = self
+            .state
+            .notifier
+            .commands()
+            .await
+            .map_err(invalid)?
+            .into_iter()
+            .find(|c| c.name == name)
+            .ok_or_else(|| invalid(format!("there is no /{name}; see list_commands")))?;
+        let request = CommandRequest {
+            name: args
+                .new_name
+                .map_or_else(|| old.name.clone(), |n| n.trim().to_owned()),
+            description: args.description.unwrap_or(old.description),
+            prompt: args.prompt.unwrap_or(old.prompt),
+            as_task: args.as_task.unwrap_or(old.as_task),
+            replaces: Some(old.name),
+        };
+        self.state
+            .notifier
+            .request_command(me, request)
+            .await
+            .map_err(invalid)?;
+        Ok(Json(AddCommandResult {
+            status: "pending".into(),
+            note: PENDING_NOTE.into(),
+        }))
+    }
+
+    #[tool(
+        description = "Delete a slash command you offered (list_commands shows `yours`). No \
+        card: it only takes back what you gave. Your operator's own commands and other agents' \
+        stay; ask your operator if one of those should go."
+    )]
+    async fn delete_command(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<CommandNameArgs>,
+    ) -> ToolResult<Ack> {
+        let me = caller(&parts)?.0.id;
+        let name = args.name.trim().trim_start_matches('/').to_owned();
+        self.state
+            .notifier
+            .delete_command(me, name)
+            .await
+            .map_err(invalid)?;
+        Ok(Json(Ack { ok: true }))
     }
 
     #[tool(
@@ -1283,7 +1718,7 @@ impl FerrobotTools {
         let shared = self
             .state
             .notifier
-            .share_file(me, args.path)
+            .share_file(me, args.path, args.replace)
             .await
             .map_err(invalid)?;
         Ok(Json(ShareFileResult {
@@ -1376,9 +1811,99 @@ impl FerrobotTools {
     }
 
     #[tool(
-        description = "React to a message your operator sent you with one emoji; it shows on \
-        their message in your chat. Use it to acknowledge without words instead of replying \
-        \"ok\". A new reaction replaces your earlier one on that message."
+        description = "Read a group chat you are in: its newest lines, oldest first, each with \
+        its number (for react with line_id) and who said it. Use it to catch up or to find a \
+        line from before your last turn."
+    )]
+    async fn read_group(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<ReadGroupArgs>,
+    ) -> ToolResult<GroupTranscript> {
+        const MAX_TEXT: usize = 1500;
+        let me = caller(&parts)?.0.id;
+        let store = &self.state.store;
+        let mine: Vec<_> = store
+            .groups()
+            .await
+            .map_err(store_err)?
+            .into_iter()
+            .filter(|g| g.members.contains(&me))
+            .collect();
+        let names = || {
+            mine.iter()
+                .filter_map(|g| g.name.clone())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let group = match args.group.as_deref().map(str::trim) {
+            Some(want) => mine
+                .iter()
+                .find(|g| {
+                    g.name
+                        .as_deref()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(want))
+                })
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "you are in no group named {want}; yours: {}",
+                        names()
+                    ))
+                })?,
+            None => match mine.as_slice() {
+                [one] => one,
+                [] => return Err(invalid("you are in no group chat")),
+                _ => {
+                    return Err(invalid(format!(
+                        "you are in several groups; name one in `group`: {}",
+                        names()
+                    )));
+                }
+            },
+        };
+        let limit = args.limit.unwrap_or(30).clamp(1, 100);
+        let lines = store.room_lines(group.id, limit).await.map_err(store_err)?;
+        let mut who: std::collections::HashMap<AgentId, String> = std::collections::HashMap::new();
+        let mut out = Vec::with_capacity(lines.len());
+        for line in lines.into_iter().filter(|l| l.invited.is_none()) {
+            let from = match line.speaker {
+                Sender::Agent(a) => {
+                    if let Some(name) = who.get(&a) {
+                        name.clone()
+                    } else {
+                        let name = store.get_agent(a).await.map_or_else(
+                            |_| "a former member".to_owned(),
+                            |x| format!("@{}", x.name),
+                        );
+                        who.insert(a, name.clone());
+                        name
+                    }
+                }
+                _ => "operator".to_owned(),
+            };
+            // The store's own serde writes it as RFC 3339.
+            let at = serde_json::to_value(&line)
+                .ok()
+                .and_then(|v| v["created_at"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            out.push(GroupLineInfo {
+                id: line.id,
+                from,
+                text: line.body.chars().take(MAX_TEXT).collect(),
+                at,
+            });
+        }
+        Ok(Json(GroupTranscript {
+            group: group.name.clone().unwrap_or_default(),
+            lines: out,
+        }))
+    }
+
+    #[tool(
+        description = "React with one emoji to a message your operator sent you (`message_id`; \
+        it shows on their message in your chat), or to a line in a group chat you are in \
+        (`line_id`, its [#number]; everyone in the group sees it). Use it to acknowledge \
+        without words instead of replying \"ok\". A new reaction replaces your earlier one."
     )]
     async fn react(
         &self,
@@ -1391,20 +1916,40 @@ impl FerrobotTools {
             return Err(invalid("emoji must be one emoji, like 👍"));
         }
         let store = &self.state.store;
-        let theirs = store
-            .get_message(args.message_id)
-            .await
-            .ok()
-            .filter(|m| m.sender == Sender::User && m.recipient == me && m.room_id.is_none());
-        if theirs.is_none() {
-            return Err(invalid(format!(
-                "message #{} is not one your operator sent you in your chat",
-                args.message_id
-            )));
-        }
-        let payload = serde_json::json!({ "message_id": args.message_id, "emoji": emoji });
+        let (kind, payload) = match (args.message_id, args.line_id) {
+            (Some(message_id), None) => {
+                let theirs = store.get_message(message_id).await.ok().filter(|m| {
+                    m.sender == Sender::User && m.recipient == me && m.room_id.is_none()
+                });
+                if theirs.is_none() {
+                    // A model with an older copy of this tool's schema tries the line's number here.
+                    let hint = if self.group_line(me, message_id).await.is_ok() {
+                        format!(
+                            "; #{message_id} is a line in your group chat: call react with \
+                             line_id {message_id} and leave message_id out"
+                        )
+                    } else {
+                        String::new()
+                    };
+                    return Err(invalid(format!(
+                        "message #{message_id} is not one your operator sent you in your \
+                         chat{hint}"
+                    )));
+                }
+                let payload = serde_json::json!({ "message_id": message_id, "emoji": emoji });
+                ("reaction", payload)
+            }
+            (None, Some(line_id)) => {
+                let line = self.group_line(me, line_id).await?;
+                let payload = serde_json::json!({
+                    "room_id": line.room_id, "line_id": line_id, "emoji": emoji
+                });
+                (ferrobot_store::LINE_REACTION, payload)
+            }
+            _ => return Err(invalid("give message_id or line_id, not both")),
+        };
         let event = store
-            .append_event(me, None, "reaction".into(), payload)
+            .append_event(me, None, kind.into(), payload)
             .await
             .map_err(store_err)?;
         self.state.notifier.event_recorded(&event);
@@ -1661,13 +2206,16 @@ fn context_caller(context: &RequestContext<RoleServer>) -> Option<&Agent> {
 pub(crate) fn group_of(tool: &str) -> Option<ToolGroup> {
     Some(match tool {
         "list_agents" | "send_message" | "read_mailbox" | "assign_task" | "list_tasks"
-        | "call_agents" | "decide_approval" => ToolGroup::Team,
+        | "call_agents" | "decide_approval" | "send_file" | "read_group" => ToolGroup::Team,
         "remember" | "recall" | "forget" => ToolGroup::Memory,
         "ask_user" | "share_file" | "invite_to_call" | "hang_up" | "list_guides" | "read_guide"
-        | "react" | "send_to_discord" | "finish_task" | "add_command" => ToolGroup::Operator,
+        | "react" | "send_to_discord" | "finish_task" | "add_command" | "list_commands"
+        | "update_command" | "delete_command" => ToolGroup::Operator,
         "create_agent" | "set_agent_tools" => ToolGroup::CreateAgents,
         "add_connector" | "propose_cli" => ToolGroup::AddConnectors,
-        "create_routine" => ToolGroup::Routines,
+        "create_routine" | "list_routines" | "update_routine" | "delete_routine" => {
+            ToolGroup::Routines
+        }
         "desktop" => ToolGroup::Desktop,
         _ => return None,
     })

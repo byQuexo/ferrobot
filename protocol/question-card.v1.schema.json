@@ -144,7 +144,7 @@
           "type": "object"
         },
         {
-          "description": "An agent offers the operator a slash command (`add_command` tool). Its prompt is later\nsent in the operator's name, so Auto mode never skips this card.",
+          "description": "An agent offers the operator a slash command (`add_command` tool), or a change to one\n(`update_command`). Its prompt is later sent in the operator's name, so Auto mode never\nskips this card.",
           "properties": {
             "as_task": {
               "type": "boolean"
@@ -164,6 +164,13 @@
             "prompt": {
               "type": "string"
             },
+            "replaces": {
+              "description": "The command it changes, by name; `null`: a new one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "requester": {
               "$ref": "#/$defs/AgentId"
             }
@@ -179,7 +186,7 @@
           "type": "object"
         },
         {
-          "description": "An agent wants a routine of its own (`create_routine` tool): `prompt` reaches it on\n`schedule` (cron, the daemon's time zone).",
+          "description": "An agent wants a routine of its own (`create_routine` tool), or to change one\n(`update_routine`): `prompt` reaches it on `schedule` (cron, the daemon's time zone).",
           "properties": {
             "kind": {
               "enum": [
@@ -192,6 +199,14 @@
             },
             "prompt": {
               "type": "string"
+            },
+            "replaces": {
+              "description": "The routine it changes; `null`: a new one.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "requester": {
               "$ref": "#/$defs/AgentId"
@@ -309,6 +324,43 @@
             "tool",
             "detail",
             "reason",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A connector's server asks the operator to confirm a step of an agent's call (MCP\nelicitation). Auto mode never skips it; `always` approves this tool from now on.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "connector": {
+              "description": "Connector id.",
+              "format": "uuid",
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "connector_confirm"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "description": "The connector's name.",
+              "type": "string"
+            },
+            "tool": {
+              "description": "The server's tool being called, when the daemon can tell which.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "agent",
+            "connector",
+            "name",
             "kind"
           ],
           "type": "object"

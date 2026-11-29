@@ -36,6 +36,7 @@ export type QuestionAnswer = Schemas["QuestionAnswer"];
 export type QuestionAnswered = Schemas["QuestionAnswered"];
 export type Provider = Schemas["ProviderView"];
 export type ProviderKind = Schemas["ProviderKind"];
+export type ThinkingLevel = Schemas["ThinkingLevel"];
 export type CreateProvider = Schemas["CreateProvider"];
 export type UpdateProvider = Schemas["UpdateProvider"];
 export type Connector = Schemas["ConnectorView"];
@@ -209,6 +210,9 @@ export class DaemonClient {
     this.#request("DELETE", `/v1/connectors/${id}/oauth`);
   checkConnector = (id: string): Promise<ConnectorCheck> =>
     this.#request("POST", `/v1/connectors/${id}/check`);
+  /** Gives the connector to the agents that had a deleted one of its name, or forgets them. */
+  giveBackConnector = (id: string, giveBack: boolean): Promise<Connector> =>
+    this.#request("POST", `/v1/connectors/${id}/previous-agents`, { give_back: giveBack });
   agentConnectors = (id: string): Promise<string[]> =>
     this.#request("GET", `/v1/agents/${id}/connectors`);
   setAgentConnectors = (id: string, ids: string[]): Promise<string[]> =>
@@ -246,6 +250,9 @@ export class DaemonClient {
   /** Reacts to the agent's message (its `assistant_text` event); the agent is told. */
   react = (agent: string, event: number, emoji: string): Promise<void> =>
     this.#request("POST", `/v1/agents/${agent}/events/${String(event)}/reaction`, { emoji });
+  /** Reacts to an agent's line in a group chat; the agent is not told. */
+  reactToLine = (group: number, line: number, emoji: string): Promise<void> =>
+    this.#request("POST", `/v1/groups/${String(group)}/lines/${String(line)}/reaction`, { emoji });
   sharedFile = (agent: string, file: number): Promise<SharedFile> =>
     this.#request("GET", `/v1/agents/${agent}/files/${String(file)}`);
   /** A ```html block from the chat, served by the daemon as a sandboxed page. */

@@ -120,8 +120,15 @@ Principles:
   is the MCP client of remote MCP servers, and of local ones it starts on this
   computer over stdio (`command`, a cleared environment), and lends their tools to assigned
   agents through `/mcp` (tokens in the keychain, never in a sandbox), and the
-  `add_connector` approval card (Approve/Decline; tokens go in Settings → Vault);
-  `oauth.rs` — their OAuth sign-in (rmcp's client, loopback callback).
+  `add_connector` approval card (Approve/Decline; tokens go in Settings → Vault); a server's
+  request to confirm a step (MCP elicitation) becomes a `connector_confirm` card in the calling
+  agent's chat (`Handler`, `Asker`; "Always allow" per connector tool in the `connector_always`
+  setting); `oauth.rs` — their OAuth sign-in (rmcp's client, loopback callback).
+- `crates/daemon/src/proxy.rs` `with_thinking`, `claude_code.rs` `--effort` — an agent's thinking
+  level (`agents.thinking`, `call_thinking` in the voice settings for its call model), passed on
+  as each API's own effort field; `AppState::thinking` (`call.rs`) picks the one in use.
+- `crates/daemon/src/files.rs` — `share_file` (a `replaces` card for a refreshed file) and
+  `send_file` (into a teammate's `uploads/` through `api::files::put_upload`).
 - `crates/daemon/src/clis.rs`, `api/clis.rs` — CLIs (`ferrobot_core::Cli`, the `clis` setting):
   Debian packages in one shared sandbox image (Docker, `build_image` in `crates/sandbox`, tags per
   daemon); npm, download and script installs into the picked agents' homes (`~/.local`, first on
@@ -286,7 +293,7 @@ daemon, `docker ps -a` must be empty of ferrobot containers.
 ## Migrations
 
 - `crates/store/src/migrations.rs`, tracked with `PRAGMA user_version`.
-- Forward-only, numbered v1..v23 (v7: `providers`, `agents.provider_id`/`model`; v8:
+- Forward-only, numbered v1..v24 (v7: `providers`, `agents.provider_id`/`model`; v8:
   `global_memories`; v9: `connectors`, `agent_connectors`; v10:
   `global_memories.author`; v11: `agents.pinned`; v12: `settings`, JSON by
   key, e.g. `voice`; v13: `usage`, one row per proxied model call; v14:
@@ -297,7 +304,8 @@ daemon, `docker ps -a` must be empty of ferrobot containers.
   `rooms.name`, NULL = a call room, else a group chat; v20: `usage.turn_id`,
   `usage.at_ms`, index `usage_turn`; v21: `agent_aliases`, old names of
   renamed agents; v22: `connectors.command`, `connectors.token_env`, NULL = a
-  remote server; v23: `connectors.tools`, NULL = every tool). Append a new entry
+  remote server; v23: `connectors.tools`, NULL = every tool; v24: `agents.thinking`, NULL = the
+  provider's default). Append a new entry
   with a `// vN: ...` comment; **never edit or reorder existing ones**.
 - Every migration gets a test (upgrade an old DB, check defaults of existing
   rows). New columns on existing tables need a default.
@@ -395,6 +403,10 @@ daemon, `docker ps -a` must be empty of ferrobot containers.
 - **`FERROBOT_MAX_AGENTS`** (default 10) applies to `POST /v1/agents` and to
   `create_agent` (both through `daemon::agents::create`).
 - Question cards are answered at most once (`409` after).
+- **A connector's request for confirmation is the operator's.** It becomes a `connector_confirm`
+  card; Auto mode never answers it, an agent never does (`decide_approval` takes only risky-step
+  cards), and Discord can allow once or decline, never "always". Only yes/no forms become cards:
+  a form with a field to type is declined, so no card asks for a key, and so is a link to open.
 - **Local MCP servers run on the host only on the operator's word**: added in
   Settings, or through an agent's `add_connector` card that shows the exact
   command; Auto mode never skips that card. They start without a shell, with a
@@ -442,6 +454,9 @@ daemon, `docker ps -a` must be empty of ferrobot containers.
 - The task check ran only against a fake chat-completions upstream; the Claude Code (Haiku) and
   Anthropic Messages checks never ran, and whether Codex and ACP sessions see `finish_task`
   appear mid-session (their tool lists may be cached) is untested.
+- Claude Code agents with a resumed session keep the MCP tool schemas they loaded before a daemon
+  update (seen with `react` on 2026-11-29): a changed tool's new fields stay unknown to them until a
+  new session; tool texts and errors name the fields (`docs/decisions.md`).
 - The Obsidian vault memory ran only against a temp folder, never with
   Obsidian open; frontmatter with CRLF line endings is not parsed.
 

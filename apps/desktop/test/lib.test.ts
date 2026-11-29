@@ -45,6 +45,7 @@ import {
 } from "../src/lib/timeline.ts";
 import {
   CallScript,
+  byLine,
   clampVolume,
   firstClause,
   callChanged,
@@ -374,6 +375,20 @@ describe("buildTimeline", () => {
     );
   });
 
+  it("shows a line instead of the note that resumes work a call cut off", () => {
+    const items = buildTimeline(
+      ME,
+      [msg(2, { kind: "user" }, ME, "[ferrobot] The call ended", "2026-01-01T10:00:09Z")],
+      [ev(11, "carried_on", { note_id: 2 }, "2026-01-01T10:00:08Z")],
+      new Map(),
+      names,
+    );
+    assert.deepEqual(
+      items.map((i) => (i.type === "system" ? [i.type, i.kind] : [i.type])),
+      [["system", "carried_on"]],
+    );
+  });
+
   it("orders messages and events and pairs tool results", () => {
     const items = buildTimeline(
       ME,
@@ -537,6 +552,19 @@ describe("buildTimeline", () => {
       ],
     );
     assert.equal(sharedFiles(events).get("plan.md"), 2, "the latest version wins");
+  });
+
+  it("shows only the newest card of a file shared again in its place", () => {
+    const events = [
+      ev(1, "file", { name: "dash.html", size: 10 }, "2026-01-01T08:05:00Z", "t1"),
+      ev(2, "file", { name: "dash.html", size: 20, replaces: 1 }, "2026-01-02T08:05:00Z", "t2"),
+      ev(3, "file", { name: "dash.html", size: 30, replaces: 2 }, "2026-01-03T08:05:00Z", "t3"),
+    ];
+    const items = buildTimeline(ME, [], events, new Map(), names);
+    assert.deepEqual(
+      items.flatMap((i) => (i.type === "file" ? [i.id] : [])),
+      [3],
+    );
   });
 
   it("shows one notice when sleep deepens", () => {
@@ -1544,6 +1572,25 @@ describe("voice call", () => {
     assert.equal(roomTitle(["gone"], nameOf), "Call");
   });
 
+  it("groups a group line's reactions by emoji, in order, yours as null", () => {
+    const got = byLine([
+      { line_id: 4, agent: "a", emoji: "👍" },
+      { line_id: 3, agent: "b", emoji: "🎉" },
+      { line_id: 4, agent: "b", emoji: "👍" },
+      { line_id: 4, agent: "c", emoji: "❤️" },
+      { line_id: 4, agent: null, emoji: "❤️" },
+    ]);
+    assert.deepEqual(
+      [...(got.get(4) ?? [])],
+      [
+        ["👍", ["a", "b"]],
+        ["❤️", ["c", null]],
+      ],
+    );
+    assert.deepEqual([...(got.get(3) ?? [])], [["🎉", ["b"]]]);
+    assert.equal(got.get(5), undefined);
+  });
+
   it("sends a group's members only when they changed", () => {
     assert.deepEqual(groupChange(["a", "b"], " Ops ", ["a", "b"]), { name: "Ops" });
     assert.deepEqual(groupChange(["a", "b"], "Ops", ["b", "a"]), {
@@ -2128,6 +2175,8 @@ describe("connector status", () => {
     has_client_secret: false,
     scopes: [],
     redirect_uri: "http://127.0.0.1:7878/v1/oauth/callback",
+    always_allowed: [],
+    previous_agents: [],
   };
   const at = "2026-11-21T10:00:01Z";
 

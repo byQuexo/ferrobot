@@ -40,8 +40,7 @@ agent work.
 - **Linux:** the daemon is built and tested on Linux in CI, including the
   Docker backend. Build the desktop app from source.
 - **macOS:** the main development platform, with Docker Desktop.
-- **Windows:** an installer (x64) since v0.1.0. It is new and has had little
-  testing so far.
+- **Windows:** an installer (x64) since v0.1.0.
 
 ### Why Docker?
 

@@ -113,6 +113,10 @@ pub struct VoiceSettings {
     #[serde(default)]
     #[schema(value_type = BTreeMap<String, String>)]
     pub call_models: BTreeMap<AgentId, String>,
+    /// How hard each agent's call model thinks; unset: the provider's default.
+    #[serde(default)]
+    #[schema(value_type = BTreeMap<String, ferrobot_core::ThinkingLevel>)]
+    pub call_thinking: BTreeMap<AgentId, ferrobot_core::ThinkingLevel>,
     /// Seconds of silence that end what the operator says in a call, 0.5-3; `null`: 1.5.
     #[serde(default)]
     pub call_pause: Option<f32>,
@@ -134,6 +138,7 @@ impl Default for VoiceSettings {
             speed: None,
             language: None,
             call_models: BTreeMap::new(),
+            call_thinking: BTreeMap::new(),
             call_pause: None,
         }
     }

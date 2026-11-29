@@ -7,7 +7,7 @@ import { useApp } from "../context.ts";
 import { speedLabel } from "../lib/call.ts";
 import { errorText } from "../lib/format.ts";
 import { withSaved } from "../lib/models.ts";
-import { ModelPicker } from "./ModelPicker.tsx";
+import { ModelPicker, ThinkingPicker } from "./ModelPicker.tsx";
 import { IconButton, Slider, useDismiss } from "./ui.tsx";
 import { languagesOf, patchVoice, voiceOptions } from "./VoiceSettings.tsx";
 
@@ -71,6 +71,7 @@ export function VoiceQuick(props: {
 
   const mine = view?.agent_voices?.[id] ?? "";
   const callModel = view?.call_models?.[id] ?? "";
+  const callThinking = view?.call_thinking?.[id] ?? null;
   const provider = providers.find((p) => p.id === props.agent.provider_id);
   const others = (byAgent: Record<string, string> | undefined): Record<string, string> =>
     Object.fromEntries(Object.entries(byAgent ?? {}).filter(([agent]) => agent !== id));
@@ -165,6 +166,20 @@ export function VoiceQuick(props: {
               }}
             />
           </label>
+          {callModel && provider?.kind !== "gemini_cli" && (
+            <label class="pop-field">
+              Thinking in calls
+              <ThinkingPicker
+                value={callThinking}
+                onChange={(t) => {
+                  const rest = Object.fromEntries(
+                    Object.entries(view.call_thinking ?? {}).filter(([agent]) => agent !== id),
+                  );
+                  save({ call_thinking: t ? { ...rest, [id]: t } : rest });
+                }}
+              />
+            </label>
+          )}
         </div>
       )}
     </span>

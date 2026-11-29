@@ -124,22 +124,29 @@ pub enum Approval {
     /// An agent wants a CLI in its computer (`propose_cli` tool). Approving adds it for that
     /// agent; a token, if it needs one, goes in under Settings, never on a card.
     AddCli { cli: crate::Cli, requester: AgentId },
-    /// An agent offers the operator a slash command (`add_command` tool). Its prompt is later
-    /// sent in the operator's name, so Auto mode never skips this card.
+    /// An agent offers the operator a slash command (`add_command` tool), or a change to one
+    /// (`update_command`). Its prompt is later sent in the operator's name, so Auto mode never
+    /// skips this card.
     AddCommand {
         name: String,
         description: String,
         prompt: String,
         as_task: bool,
         requester: AgentId,
+        /// The command it changes, by name; `null`: a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaces: Option<String>,
     },
-    /// An agent wants a routine of its own (`create_routine` tool): `prompt` reaches it on
-    /// `schedule` (cron, the daemon's time zone).
+    /// An agent wants a routine of its own (`create_routine` tool), or to change one
+    /// (`update_routine`): `prompt` reaches it on `schedule` (cron, the daemon's time zone).
     CreateRoutine {
         name: String,
         schedule: String,
         prompt: String,
         requester: AgentId,
+        /// The routine it changes; `null`: a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaces: Option<i64>,
     },
     /// An agent wants to give an agent it created more tools (`set_agent_tools` tool). The new
     /// sets replace the target's; `null` leaves that set as it is.
@@ -168,10 +175,24 @@ pub enum Approval {
         #[serde(default)]
         critical: bool,
     },
+    /// A connector's server asks the operator to confirm a step of an agent's call (MCP
+    /// elicitation). Auto mode never skips it; `always` approves this tool from now on.
+    ConnectorConfirm {
+        agent: AgentId,
+        /// Connector id.
+        connector: uuid::Uuid,
+        /// The connector's name.
+        name: String,
+        /// The server's tool being called, when the daemon can tell which.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+    },
 }
 
 /// Choice value that approves an approval card; anything else declines.
 pub const APPROVE: &str = "approve";
+/// Choice value that approves a `connector_confirm` card and every later one of its tool.
+pub const ALWAYS: &str = "always";
 /// Choice value that declines an approval card.
 pub const DECLINE: &str = "decline";
 
@@ -225,6 +246,21 @@ impl QuestionEvent {
     pub fn with_labels(mut self, approve: &str, decline: &str) -> Self {
         for c in self.card.questions.iter_mut().flat_map(|q| &mut q.choices) {
             c.label = if c.value == APPROVE { approve } else { decline }.into();
+        }
+        self
+    }
+
+    /// Adds a choice that approves for good, between Approve and Decline.
+    #[must_use]
+    pub fn with_always(mut self, label: String) -> Self {
+        if let Some(q) = self.card.questions.first_mut() {
+            q.choices.insert(
+                1,
+                Choice {
+                    label,
+                    value: ALWAYS.into(),
+                },
+            );
         }
         self
     }

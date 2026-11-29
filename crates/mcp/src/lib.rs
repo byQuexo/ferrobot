@@ -35,6 +35,8 @@ pub struct AgentRequest {
     pub tools: Option<Vec<ferrobot_core::ToolGroup>>,
     /// Names of the requester's connectors to give it; `None`: all of them.
     pub connectors: Option<Vec<String>>,
+    /// How hard its model thinks; `None`: the provider's default.
+    pub thinking: Option<ferrobot_core::ThinkingLevel>,
 }
 
 /// An agent's request for a CLI in its computer (`propose_cli` tool).
@@ -65,15 +67,31 @@ pub struct RoutineRequest {
     /// 5-field cron expression or alias, in the daemon's time zone.
     pub schedule: String,
     pub prompt: String,
+    /// The requester's routine this replaces (`update_routine`); `None`: a new one.
+    pub replaces: Option<i64>,
 }
 
-/// An agent's slash command for the operator (`add_command` tool).
+/// An agent's slash command for the operator (`add_command` tool), or a change to one
+/// (`update_command`).
 #[derive(Debug, Clone)]
 pub struct CommandRequest {
     pub name: String,
     pub description: String,
     pub prompt: String,
     pub as_task: bool,
+    /// The command this changes, by name; `None`: a new one.
+    pub replaces: Option<String>,
+}
+
+/// One of the operator's slash commands, as agents see it (`list_commands` tool).
+#[derive(Debug, Clone)]
+pub struct CommandSummary {
+    pub name: String,
+    pub description: String,
+    pub prompt: String,
+    pub as_task: bool,
+    /// The agent that offered it; `None`: the operator's own.
+    pub added_by: Option<AgentId>,
 }
 
 /// How a [`RoutineRequest`] ended for now.
@@ -158,6 +176,10 @@ pub trait MailboxNotifier: Send + Sync + 'static {
     /// A tool enqueued a message, so the daemon can dispatch it (and wake
     /// the recipient unless `message.priority == Some(false)`).
     fn message_enqueued(&self, message: &MailMessage);
+    /// A tool deleted one of the agent's routines.
+    fn routines_changed(&self, agent: AgentId) {
+        let _ = agent;
+    }
     /// A tool changed the agent's memory.
     fn memory_changed(&self, agent: AgentId) {
         let _ = agent;
@@ -171,9 +193,24 @@ pub trait MailboxNotifier: Send + Sync + 'static {
     }
     /// Copies a file from the agent's computer into storage and shows it in
     /// its chat. `Err` carries a message for the agent.
-    fn share_file(&self, agent: AgentId, path: String) -> BoxFuture<Result<SharedFile, String>> {
-        let _ = (agent, path);
+    fn share_file(
+        &self,
+        agent: AgentId,
+        path: String,
+        replace: bool,
+    ) -> BoxFuture<Result<SharedFile, String>> {
+        let _ = (agent, path, replace);
         Box::pin(async { Err("sharing files is not supported here".to_owned()) })
+    }
+    /// Copies a file from `from`'s computer into each of `to`'s `uploads/`; their paths there.
+    fn send_file(
+        &self,
+        from: AgentId,
+        to: Vec<AgentId>,
+        path: String,
+    ) -> BoxFuture<Result<Vec<String>, String>> {
+        let _ = (from, to, path);
+        Box::pin(async { Err("sending files is not supported here".to_owned()) })
     }
     /// Calls a connector tool as `agent`. `Err` carries a message for the agent.
     fn call_connector_tool(
@@ -242,6 +279,16 @@ pub trait MailboxNotifier: Send + Sync + 'static {
         request: CommandRequest,
     ) -> BoxFuture<Result<i64, String>> {
         let _ = (requester, request);
+        Box::pin(async { Err("commands are not supported here".to_owned()) })
+    }
+    /// The operator's slash commands.
+    fn commands(&self) -> BoxFuture<Result<Vec<CommandSummary>, String>> {
+        Box::pin(async { Err("commands are not supported here".to_owned()) })
+    }
+    /// Deletes slash command `name` if `requester` offered it; `Err` carries a message for the
+    /// agent.
+    fn delete_command(&self, requester: AgentId, name: String) -> BoxFuture<Result<(), String>> {
+        let _ = (requester, name);
         Box::pin(async { Err("commands are not supported here".to_owned()) })
     }
     /// Changes the tools of an agent `requester` created: at once when that narrows them,

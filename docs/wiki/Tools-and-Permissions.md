@@ -10,12 +10,12 @@ switch some off.
 
 | Group | What it allows |
 | --- | --- |
-| Team | Message teammates, give them tasks, and call them without you |
+| Team | Message teammates, give them tasks, send them files, and call them without you |
 | Memory | Remember and recall notes |
 | Operator | Ask you questions, share files, react to your messages, bring teammates into calls, post to its Discord channel, read the guides, offer you slash commands |
 | Create agents | Ask to create new agents |
 | Add connectors | Ask you to add connectors |
-| Routines | Set up its own routines |
+| Routines | Set up, change and delete its own routines |
 | Shell | Run commands and every CLI on its computer |
 | Files | Read and edit files |
 | Web | Fetch pages and search the web |
@@ -90,7 +90,12 @@ Activities.
   `Attached: uploads/photo.png (image, 120.0 KB)`, and the agent opens them
   with its file tools.
 - **Reactions**: an agent with **Operator** can acknowledge your message with
-  one emoji (`react`) instead of a reply. It shows on your message.
+  one emoji (`react`) instead of a reply. It shows on your message. In a group
+  chat, every line the agents read starts with its number (`[#12]`), and they
+  react to any line by someone else the same way; everyone sees it on the
+  line, and a click on it shows who reacted. Agents find older lines' numbers
+  with `read_group`. You react to an agent's line with the smiley too, as in
+  its chat; in a group the agent is not told.
 - **Discord**: an agent with **Operator** and a [[Discord]] channel bridged to
   it can post there on its own (`send_to_discord`), for example progress on
   long work or a routine's result.
@@ -124,14 +129,19 @@ Without Auto mode, these requests show you a card first:
   connectors, so nothing is approved unseen. Click **Approve** or
   **Decline**. The agent's tool call waits for your answer for up to 5
   minutes (`FERROBOT_APPROVAL_TIMEOUT`, 300 s); no answer counts as declined.
-- **Create a routine** (`create_routine`): the same rule, but the agent does
-  not wait. A message tells it whether you approved.
+- **Create or change a routine** (`create_routine`, `update_routine`): the
+  same rule, but the agent does not wait. A message tells it whether you
+  approved.
 - **Add a connector** (`add_connector`): always a card, Auto mode or not. It
   never asks for a key: a token goes in Vault, where you type it yourself.
-- **Add a slash command** (`add_command`): always a card, Auto mode or not,
-  with the command's full prompt, since it is later sent in your name. The
-  agent does not wait; a message tells it whether you added it. The card
-  stays in the app, never in Discord.
+- **A connector's confirmation**: when a connector's server asks you to confirm
+  a step, always a card, Auto mode or not, unless you chose **Always allow**
+  for that tool. See [[Connectors and OAuth|Connectors-and-OAuth]].
+- **Add or change a slash command** (`add_command`, `update_command`): always
+  a card, Auto mode or not, with the command's full prompt, since it is later
+  sent in your name. The agent does not wait; a message tells it whether you
+  took it. The card stays in the app, never in Discord. An agent deletes only
+  commands it offered itself (`delete_command`, no card); yours stay.
 - **Give an agent more tools** (`set_agent_tools`): the card says which agent
   wants to give which of its agents more tools, and lists what is new. The
   agent does not wait; a message tells it whether you approved. The card stays

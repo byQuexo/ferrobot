@@ -41,6 +41,45 @@ pub enum ProviderKind {
     ClaudeCode,
 }
 
+/// How hard a model thinks: the API's own effort level, passed on as it is. Which levels a
+/// model takes depends on the model; unset uses the provider's default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ThinkingLevel {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl ThinkingLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+}
+
+impl FromStr for ThinkingLevel {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        serde_json::from_value(serde_json::Value::String(s.to_owned())).map_err(|_| {
+            CoreError::UnknownVariant {
+                kind: "thinking level",
+                value: s.to_owned(),
+            }
+        })
+    }
+}
+
 /// How the model proxy authenticates upstream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpstreamAuth {
@@ -83,6 +122,11 @@ impl ProviderKind {
             Self::GeminiCli => "gemini_cli",
             Self::ClaudeCode => "claude_code",
         }
+    }
+
+    /// Whether ferrobot can set how hard its models think. Gemini CLI's own API has no such field.
+    pub fn takes_thinking(self) -> bool {
+        self != Self::GeminiCli
     }
 
     /// Runner driver that speaks this provider's API.

@@ -58,8 +58,10 @@ Click the phone button in an agent's chat (**Start a voice call**).
 - **Model in calls** (the chat's sliders button): a quicker model this agent
   uses only while it is in a call, such as a small model for spoken replies.
   It applies where the request names the model, so not to Bedrock, Vertex or
-  Gemini agents.
-- Longer work: the agent says so and does it after the call, in its chat.
+  Gemini agents. **Thinking in calls** sets how hard that model thinks (see
+  [[Providers|Providers]]).
+- Longer work: the agent says so and does it after the call, in its chat. If
+  the call ends while it is still working, it carries on there.
 - An agent cannot show question cards during a call; it asks out loud.
 
 ## Call rooms

@@ -77,7 +77,7 @@ pub(crate) async fn post_message(
 #[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct ReactionRequest {
     /// One emoji, e.g. 👍. A new reaction replaces your earlier one on that message.
-    emoji: String,
+    pub(crate) emoji: String,
 }
 
 /// How much of the agent's message its reaction note quotes.

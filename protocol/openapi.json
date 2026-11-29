@@ -4385,6 +4385,67 @@
         }
       }
     },
+    "/v1/connectors/{id}/previous-agents": {
+      "post": {
+        "tags": [
+          "connectors"
+        ],
+        "summary": "Gives a connector to the agents that had a deleted one of its name, or forgets them.",
+        "operationId": "give_back_connector",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Connector id (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviousAgents"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown connector",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations": {
       "get": {
         "tags": [
@@ -5055,6 +5116,82 @@
           },
           "409": {
             "description": "Voice is switched off, or a call is running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/groups/{id}/lines/{line_id}/reaction": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Reacts to an agent's line in the group with one emoji (a `user_line_reaction` event, kept\nwith that agent); a new one replaces your earlier one on that line. Unlike in its chat, the\nagent is not told, so no turn starts outside the group's order. `GET /v1/rooms/{id}` lists it\nin `reactions` with `agent` null.",
+        "operationId": "react_to_line",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Group (room) id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "description": "Id of an agent's line in the group",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Recorded"
+          },
+          "400": {
+            "description": "Not one emoji, or not an agent's line",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown group or line",
             "content": {
               "application/json": {
                 "schema": {
@@ -7922,6 +8059,17 @@
             ],
             "description": "Model id; `null` uses the provider's default model."
           },
+          "thinking": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThinkingLevel",
+                "description": "How hard the model thinks; `null` uses the provider's default."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/AgentStatus"
           },
@@ -8270,7 +8418,7 @@
           },
           {
             "type": "object",
-            "description": "An agent offers the operator a slash command (`add_command` tool). Its prompt is later\nsent in the operator's name, so Auto mode never skips this card.",
+            "description": "An agent offers the operator a slash command (`add_command` tool), or a change to one\n(`update_command`). Its prompt is later sent in the operator's name, so Auto mode never\nskips this card.",
             "required": [
               "name",
               "description",
@@ -8295,6 +8443,13 @@
               "requester": {
                 "$ref": "#/components/schemas/AgentId"
               },
+              "replaces": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The command it changes, by name; `null`: a new one."
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -8305,7 +8460,7 @@
           },
           {
             "type": "object",
-            "description": "An agent wants a routine of its own (`create_routine` tool): `prompt` reaches it on\n`schedule` (cron, the daemon's time zone).",
+            "description": "An agent wants a routine of its own (`create_routine` tool), or to change one\n(`update_routine`): `prompt` reaches it on `schedule` (cron, the daemon's time zone).",
             "required": [
               "name",
               "schedule",
@@ -8325,6 +8480,14 @@
               },
               "requester": {
                 "$ref": "#/components/schemas/AgentId"
+              },
+              "replaces": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "The routine it changes; `null`: a new one."
               },
               "kind": {
                 "type": "string",
@@ -8434,6 +8597,43 @@
                 "type": "string",
                 "enum": [
                   "tool_call"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A connector's server asks the operator to confirm a step of an agent's call (MCP\nelicitation). Auto mode never skips it; `always` approves this tool from now on.",
+            "required": [
+              "agent",
+              "connector",
+              "name",
+              "kind"
+            ],
+            "properties": {
+              "agent": {
+                "$ref": "#/components/schemas/AgentId"
+              },
+              "connector": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Connector id."
+              },
+              "name": {
+                "type": "string",
+                "description": "The connector's name."
+              },
+              "tool": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The server's tool being called, when the daemon can tell which."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "connector_confirm"
                 ]
               }
             }
@@ -8999,7 +9199,9 @@
               "sign_in",
               "has_client_secret",
               "scopes",
-              "redirect_uri"
+              "redirect_uri",
+              "always_allowed",
+              "previous_agents"
             ],
             "properties": {
               "has_token": {
@@ -9052,6 +9254,20 @@
                     "type": "null"
                   }
                 ]
+              },
+              "always_allowed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The server's tools whose confirmations are allowed without a card (\"Always allow\")."
+              },
+              "previous_agents": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AgentId"
+                },
+                "description": "Agents that had a deleted connector of this name and don't have this one: offer to give\nit back (`POST /v1/connectors/{id}/previous-agents`)."
               }
             }
           }
@@ -9207,6 +9423,17 @@
               "null"
             ],
             "description": "Model id; omitted: the provider's default model."
+          },
+          "thinking": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThinkingLevel",
+                "description": "How hard its model thinks, passed on as the API's effort level (which levels a model\ntakes depends on the model); omitted: the provider's default. Not for Gemini CLI."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tools": {
             "type": [
@@ -10142,6 +10369,31 @@
           }
         }
       },
+      "LineReaction": {
+        "type": "object",
+        "description": "An emoji on a group line; a newer one by the same agent (or the operator) on the same line\nreplaces the one before.",
+        "required": [
+          "line_id",
+          "emoji"
+        ],
+        "properties": {
+          "line_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The agent that reacted; `null`: the operator."
+          },
+          "emoji": {
+            "type": "string"
+          }
+        }
+      },
       "LiveMode": {
         "type": "string",
         "description": "How live speech is cut into messages.",
@@ -10764,6 +11016,18 @@
           }
         }
       },
+      "PreviousAgents": {
+        "type": "object",
+        "required": [
+          "give_back"
+        ],
+        "properties": {
+          "give_back": {
+            "type": "boolean",
+            "description": "`true` gives the connector to `previous_agents`; `false` only forgets them."
+          }
+        }
+      },
       "Price": {
         "type": "object",
         "description": "USD per 1M tokens.",
@@ -11295,6 +11559,7 @@
             "type": "object",
             "required": [
               "lines",
+              "reactions",
               "joinable"
             ],
             "properties": {
@@ -11304,6 +11569,13 @@
                   "$ref": "#/components/schemas/RoomLine"
                 },
                 "description": "Oldest first; the last 1000."
+              },
+              "reactions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LineReaction"
+                },
+                "description": "The agents' emoji on lines of a group chat (`react` with `line_id`), by line; a\n`line_reaction` event announces a new one."
               },
               "speaking": {
                 "oneOf": [
@@ -12098,6 +12370,17 @@
           }
         }
       },
+      "ThinkingLevel": {
+        "type": "string",
+        "description": "How hard a model thinks: the API's own effort level, passed on as it is. Which levels a\nmodel takes depends on the model; unset uses the provider's default.",
+        "enum": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
       "ToolGroup": {
         "type": "string",
         "description": "A group of tools an agent can have on or off. Shell, Files and Web are the model's built-in\ntools (enforced by the runner); the others are ferrobot's own MCP tools (enforced by the daemon).",
@@ -12628,6 +12911,17 @@
             ],
             "description": "New model id; `null` goes back to the provider's default model."
           },
+          "thinking": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThinkingLevel",
+                "description": "How hard its model thinks; `null` goes back to the provider's default. Applies from the\nnext model call."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pinned": {
             "type": [
               "boolean",
@@ -12741,6 +13035,16 @@
               "null"
             ],
             "description": "Issuer of the own OAuth app."
+          },
+          "always_allowed": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The server's tools whose confirmations are allowed without a card; `[]` asks again for\nevery one."
           }
         }
       },
@@ -13271,6 +13575,16 @@
             "description": "Models by agent id for its turns in a call, such as a quicker one for spoken replies;\nonly where the request names the model (not Bedrock, Vertex or Gemini).",
             "additionalProperties": {
               "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "call_thinking": {
+            "type": "object",
+            "description": "How hard each agent's call model thinks; unset: the provider's default.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ThinkingLevel"
             },
             "propertyNames": {
               "type": "string"

@@ -143,13 +143,15 @@ fn every_routed_path_is_documented() {
         "/v1/webhooks/incoming/{id}/secret",
         "/v1/webhooks/outgoing",
         "/v1/webhooks/outgoing/{id}",
+        "/v1/connectors/{id}/previous-agents",
+        "/v1/groups/{id}/lines/{line_id}/reaction",
         "/hooks/{id}/{secret}",
     ] {
         assert!(documented.contains(&path), "{path} missing from OpenAPI");
     }
     assert_eq!(
         documented.len(),
-        98,
+        100,
         "undocumented extra paths: {documented:?}"
     );
 }
@@ -199,6 +201,7 @@ fn ui_events_validate_against_schema() {
         created_by: Some(AgentId::new()),
         provider_id: Some(uuid::Uuid::nil()),
         model: Some("gpt-test".into()),
+        thinking: Some(ferrobot_core::ThinkingLevel::High),
         status: AgentStatus::Running,
         backend: Some("docker".into()),
         sandbox_id: Some("ferrobot-alice".into()),

@@ -1,10 +1,41 @@
 import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
-import type { ModelInfo, ProviderKind } from "../api.ts";
+import type { ModelInfo, ProviderKind, ThinkingLevel } from "../api.ts";
 import { useApp } from "../context.ts";
 import { modelOptions } from "../lib/models.ts";
 import { Choice } from "./ui.tsx";
+
+const LEVELS: [ThinkingLevel, string][] = [
+  ["low", "Low"],
+  ["medium", "Medium"],
+  ["high", "High"],
+  ["xhigh", "Extra high"],
+  ["max", "Max"],
+];
+
+/** How hard a model thinks; empty is the provider's default. */
+export function ThinkingPicker(props: {
+  value: ThinkingLevel | null;
+  onChange: (v: ThinkingLevel | null) => void;
+}): JSX.Element {
+  return (
+    <select
+      value={props.value ?? ""}
+      onChange={(e) => {
+        const v = e.currentTarget.value;
+        props.onChange(v === "" ? null : (v as ThinkingLevel));
+      }}
+    >
+      <option value="">The provider’s default</option>
+      {LEVELS.map(([v, label]) => (
+        <option key={v} value={v}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 /** A model field: the provider's models (or the kind's suggestions before it exists) to pick from, or any id typed in. */
 export function ModelPicker(props: {

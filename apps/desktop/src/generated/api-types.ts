@@ -975,6 +975,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connectors/{id}/previous-agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Gives a connector to the agents that had a deleted one of its name, or forgets them. */
+        post: operations["give_back_connector"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations": {
         parameters: {
             query?: never;
@@ -1155,6 +1172,28 @@ export interface paths {
          *     there. The first member hosts. End it with `PUT /v1/call` and no agents.
          */
         post: operations["call_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/groups/{id}/lines/{line_id}/reaction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reacts to an agent's line in the group with one emoji (a `user_line_reaction` event, kept
+         *     with that agent); a new one replaces your earlier one on that line. Unlike in its chat, the
+         *     agent is not told, so no turn starts outside the group's order. `GET /v1/rooms/{id}` lists it
+         *     in `reactions` with `agent` null.
+         */
+        post: operations["react_to_line"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1943,6 +1982,7 @@ export interface components {
             provider_id?: string | null;
             /** @description Model id; `null` uses the provider's default model. */
             model?: string | null;
+            thinking?: components["schemas"]["ThinkingLevel"] | null;
             status: components["schemas"]["AgentStatus"];
             /** @description Backend kind that owns the sandbox, e.g. `docker`. */
             backend?: string | null;
@@ -2074,6 +2114,8 @@ export interface components {
             prompt: string;
             as_task: boolean;
             requester: components["schemas"]["AgentId"];
+            /** @description The command it changes, by name; `null`: a new one. */
+            replaces?: string | null;
             /** @enum {string} */
             kind: "add_command";
         } | {
@@ -2081,6 +2123,11 @@ export interface components {
             schedule: string;
             prompt: string;
             requester: components["schemas"]["AgentId"];
+            /**
+             * Format: int64
+             * @description The routine it changes; `null`: a new one.
+             */
+            replaces?: number | null;
             /** @enum {string} */
             kind: "create_routine";
         } | {
@@ -2111,6 +2158,19 @@ export interface components {
             critical?: boolean;
             /** @enum {string} */
             kind: "tool_call";
+        } | {
+            agent: components["schemas"]["AgentId"];
+            /**
+             * Format: uuid
+             * @description Connector id.
+             */
+            connector: string;
+            /** @description The connector's name. */
+            name: string;
+            /** @description The server's tool being called, when the daemon can tell which. */
+            tool?: string | null;
+            /** @enum {string} */
+            kind: "connector_confirm";
         };
         /**
          * @description A chosen character avatar look; without one, clients derive a look from the agent id.
@@ -2358,6 +2418,13 @@ export interface components {
             /** @description Register this redirect URI with the provider for an own OAuth app. */
             redirect_uri: string;
             check?: components["schemas"]["ConnectorCheck"] | null;
+            /** @description The server's tools whose confirmations are allowed without a card ("Always allow"). */
+            always_allowed: string[];
+            /**
+             * @description Agents that had a deleted connector of this name and don't have this one: offer to give
+             *     it back (`POST /v1/connectors/{id}/previous-agents`).
+             */
+            previous_agents: components["schemas"]["AgentId"][];
         };
         /**
          * @description What a measurement could not count.
@@ -2424,6 +2491,7 @@ export interface components {
             provider_id?: string | null;
             /** @description Model id; omitted: the provider's default model. */
             model?: string | null;
+            thinking?: components["schemas"]["ThinkingLevel"] | null;
             /**
              * @description Tool groups the agent may use; omitted: all. Connectors are assigned with
              *     `PUT /v1/agents/{id}/connectors`.
@@ -2800,6 +2868,20 @@ export interface components {
             resets?: string | null;
         };
         /**
+         * @description An emoji on a group line; a newer one by the same agent (or the operator) on the same line
+         *     replaces the one before.
+         */
+        LineReaction: {
+            /** Format: int64 */
+            line_id: number;
+            /**
+             * Format: uuid
+             * @description The agent that reacted; `null`: the operator.
+             */
+            agent?: string | null;
+            emoji: string;
+        };
+        /**
          * @description How live speech is cut into messages.
          * @enum {string}
          */
@@ -3032,6 +3114,10 @@ export interface components {
             /** @description The block's HTML, at most 512 KiB. */
             html: string;
         };
+        PreviousAgents: {
+            /** @description `true` gives the connector to `previous_agents`; `false` only forgets them. */
+            give_back: boolean;
+        };
         /** @description USD per 1M tokens. */
         Price: {
             /** Format: double */
@@ -3223,6 +3309,11 @@ export interface components {
         RoomTranscript: components["schemas"]["Room"] & {
             /** @description Oldest first; the last 1000. */
             lines: components["schemas"]["RoomLine"][];
+            /**
+             * @description The agents' emoji on lines of a group chat (`react` with `line_id`), by line; a
+             *     `line_reaction` event announces a new one.
+             */
+            reactions: components["schemas"]["LineReaction"][];
             speaking?: components["schemas"]["AgentId"] | null;
             /** @description A call among agents the operator can join (`POST /v1/rooms/{id}/call`). */
             joinable: boolean;
@@ -3502,6 +3593,12 @@ export interface components {
             notes?: number[];
         };
         /**
+         * @description How hard a model thinks: the API's own effort level, passed on as it is. Which levels a
+         *     model takes depends on the model; unset uses the provider's default.
+         * @enum {string}
+         */
+        ThinkingLevel: "low" | "medium" | "high" | "xhigh" | "max";
+        /**
          * @description A group of tools an agent can have on or off. Shell, Files and Web are the model's built-in
          *     tools (enforced by the runner); the others are ferrobot's own MCP tools (enforced by the daemon).
          * @enum {string}
@@ -3648,6 +3745,7 @@ export interface components {
             provider_id?: string | null;
             /** @description New model id; `null` goes back to the provider's default model. */
             model?: string | null;
+            thinking?: components["schemas"]["ThinkingLevel"] | null;
             /** @description Pin to the top of the agent list (or unpin). */
             pinned?: boolean | null;
             /**
@@ -3685,6 +3783,11 @@ export interface components {
             scopes?: string[] | null;
             /** @description Issuer of the own OAuth app. */
             issuer?: string | null;
+            /**
+             * @description The server's tools whose confirmations are allowed without a card; `[]` asks again for
+             *     every one.
+             */
+            always_allowed?: string[] | null;
         };
         UpdateGroup: {
             /** @description 1-64 characters; omitted keeps the name. */
@@ -3883,6 +3986,10 @@ export interface components {
              */
             call_models?: {
                 [key: string]: string;
+            };
+            /** @description How hard each agent's call model thinks; unset: the provider's default. */
+            call_thinking?: {
+                [key: string]: components["schemas"]["ThinkingLevel"];
             };
             /**
              * Format: float
@@ -7350,6 +7457,50 @@ export interface operations {
             };
         };
     };
+    give_back_connector: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connector id (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviousAgents"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorView"];
+                };
+            };
+            /** @description Missing or wrong API token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unknown connector */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_conversations: {
         parameters: {
             query?: never;
@@ -7894,6 +8045,60 @@ export interface operations {
             };
             /** @description Voice is switched off, or a call is running */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    react_to_line: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group (room) id */
+                id: number;
+                /** @description Id of an agent's line in the group */
+                line_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReactionRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not one emoji, or not an agent's line */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing or wrong API token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unknown group or line */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

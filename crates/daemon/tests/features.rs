@@ -1596,6 +1596,7 @@ fn agent_request(name: &str) -> ferrobot_mcp::AgentRequest {
         character: None,
         tools: None,
         connectors: None,
+        thinking: None,
     }
 }
 
@@ -1607,6 +1608,7 @@ fn agent_spec(name: &str) -> ferrobot_daemon::agents::AgentSpec {
         character: None,
         provider_id: None,
         model: None,
+        thinking: None,
         tools: None,
         connectors: None,
         tags: Vec::new(),
@@ -2068,6 +2070,8 @@ async fn echo_upstream() -> String {
             "session": header("x-session-id"),
             "cache_control": body.get("cache_control"),
             "model": body.get("model"),
+            "reasoning": body.get("reasoning"),
+            "reasoning_effort": body.get("reasoning_effort"),
             "query": parts.uri.query(),
             "accounts": parts.headers.get_all("chatgpt-account-id").iter()
                 .filter_map(|v| v.to_str().ok()).collect::<Vec<_>>(),
@@ -2571,6 +2575,80 @@ async fn agents_use_their_call_model_only_while_in_a_call() {
     assert_eq!(model().await, "slow/model");
     let bad = json!({"provider": "elevenlabs", "call_pause": 9});
     assert_eq!(put_voice(&d, bad).await.0, 400);
+}
+
+#[tokio::test]
+async fn agents_think_as_hard_as_set_for_their_model_and_call_model() {
+    let upstream = echo_upstream().await;
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let body = json!({"name": "or", "kind": "openrouter", "base_url": format!("{upstream}/v1"),
+                      "api_key": "k", "default_model": "m"});
+    let (_, p) = http(&d.ui, "POST", "/v1/providers", Some(body)).await;
+    let ann = create(
+        &d,
+        json!({"name": "ann", "provider_id": p["id"], "thinking": "high"}),
+    )
+    .await;
+    assert_eq!(ann["thinking"], "high", "{ann}");
+    let id = ann["id"].as_str().unwrap();
+    let sent = || {
+        let bearer = format!("Bearer {}", backend.token("ann"));
+        let ui = d.agents.clone();
+        async move {
+            let body = json!({"model": "m", "messages": [], "reasoning_effort": "low"});
+            let headers = [
+                ("authorization", bearer.as_str()),
+                ("content-type", "application/json"),
+            ];
+            let body = body.to_string();
+            let path = "/model/chat/completions";
+            let (_, _, out) = http_raw(&ui, "POST", path, &headers, body.as_bytes()).await;
+            serde_json::from_slice::<Value>(&out).unwrap()
+        }
+    };
+    let echoed = sent().await;
+    assert_eq!(echoed["reasoning"], json!({"effort": "high"}), "{echoed}");
+    assert_eq!(
+        echoed["reasoning_effort"],
+        Value::Null,
+        "OpenRouter's own field only"
+    );
+
+    // In a call, the call model thinks as set for it.
+    let voice = json!({"provider": "elevenlabs", "api_key": "xi-k",
+                       "call_models": {id: "quick/model"}, "call_thinking": {id: "low"}});
+    assert_eq!(put_voice(&d, voice).await.0, 200);
+    let in_call = Some(json!({"agents": [id]}));
+    assert_eq!(http(&d.ui, "PUT", "/v1/call", in_call).await.0, 200);
+    assert_eq!(sent().await["reasoning"], json!({"effort": "low"}));
+    assert_eq!(
+        http(&d.ui, "PUT", "/v1/call", Some(json!({"agents": []})))
+            .await
+            .0,
+        200
+    );
+
+    // Back to the provider's default: the request is left as it was.
+    let path = format!("/v1/agents/{id}");
+    let (status, ann) = http(&d.ui, "PATCH", &path, Some(json!({"thinking": null}))).await;
+    assert_eq!((status, &ann["thinking"]), (200, &Value::Null));
+    let echoed = sent().await;
+    assert_eq!(
+        (&echoed["reasoning"], &echoed["reasoning_effort"]),
+        (&Value::Null, &json!("low"))
+    );
+
+    // An agent sets it for one it creates; the card shows it.
+    let auto = Some(json!({"auto_mode": true}));
+    assert_eq!(http(&d.ui, "PUT", "/v1/settings", auto).await.0, 200);
+    let as_ann = mcp_as(&d, backend.token("ann")).await;
+    let args = json!({"name": "scout", "description": "Research", "thinking": "max"});
+    let made = call(&as_ann, "create_agent", args).await;
+    assert_eq!(made["status"], "created", "{made}");
+    let scout = made["agent_id"].as_str().unwrap();
+    let (_, scout) = http(&d.ui, "GET", &format!("/v1/agents/{scout}"), None).await;
+    assert_eq!(scout["thinking"], "max");
 }
 
 #[tokio::test]
@@ -3537,11 +3615,14 @@ async fn connectors_lend_upstream_tools_to_assigned_agents_only() {
     let as_ben = mcp_as(&d, backend.token("ben")).await;
     let tools = as_ben.list_all_tools().await.unwrap();
     assert!(!tools.iter().any(|t| t.name.starts_with("up__")));
+    let refused = as_ben
+        .call_tool(CallToolRequestParams::new("up__list_agents"))
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(
-        as_ben
-            .call_tool(CallToolRequestParams::new("up__list_agents"))
-            .await
-            .is_err()
+        refused.contains("ask your operator to turn it on for you"),
+        "{refused}"
     );
 
     // A scope leaves the connector's other tools out, listed and called alike.
@@ -3557,11 +3638,14 @@ async fn connectors_lend_upstream_tools_to_assigned_agents_only() {
         .map(|t| t.name.to_string())
         .collect();
     assert_eq!(up, ["up__read_mailbox"]);
+    let refused = as_ann
+        .call_tool(CallToolRequestParams::new("up__list_agents"))
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(
-        as_ann
-            .call_tool(CallToolRequestParams::new("up__list_agents"))
-            .await
-            .is_err()
+        refused.contains("turned off up's tool list_agents"),
+        "{refused}"
     );
     let bad = json!({"tools": ["bad name"]});
     assert_eq!(http(&d.ui, "PATCH", &path, Some(bad)).await.0, 400);
@@ -3587,6 +3671,201 @@ async fn connectors_lend_upstream_tools_to_assigned_agents_only() {
     assert!(!tools.iter().any(|t| t.name.starts_with("up__")));
     as_ann.cancel().await.unwrap();
     as_ben.cancel().await.unwrap();
+}
+
+/// A connector upstream whose one tool, `read`, asks the client to confirm first, as Gmail's does,
+/// and refuses clients that did not declare they can.
+async fn confirming_upstream() -> String {
+    use rmcp::model::{
+        BooleanSchema, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
+        ElicitRequestParams, ElicitationSchema, ErrorData, ListToolsResult, PaginatedRequestParams,
+        PrimitiveSchemaDefinition, ServerCapabilities, ServerConfig, Tool,
+    };
+    use rmcp::service::{RequestContext, RoleServer};
+    use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+    use rmcp::transport::streamable_http_server::{
+        StreamableHttpServerConfig, StreamableHttpService,
+    };
+
+    #[derive(Clone)]
+    struct Confirming;
+    impl rmcp::ServerHandler for Confirming {
+        fn get_info(&self) -> ServerConfig {
+            ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        }
+        fn list_tools(
+            &self,
+            _: Option<PaginatedRequestParams>,
+            _: RequestContext<RoleServer>,
+        ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
+            let schema = Arc::new(serde_json::Map::from_iter([(
+                "type".into(),
+                json!("object"),
+            )]));
+            std::future::ready(Ok(ListToolsResult::with_all_items(vec![Tool::new(
+                "read",
+                "Reads a mail",
+                schema,
+            )])))
+        }
+        async fn call_tool(
+            &self,
+            _: CallToolRequestParams,
+            context: RequestContext<RoleServer>,
+        ) -> Result<CallToolResponse, ErrorData> {
+            let declared = context
+                .peer
+                .peer_info()
+                .is_some_and(|i| i.capabilities.elicitation.is_some());
+            if !declared {
+                return Err(ErrorData::invalid_request(
+                    "This action requires user confirmation, which this client does not support",
+                    None,
+                ));
+            }
+            let schema = ElicitationSchema::builder()
+                .required_property(
+                    "confirm",
+                    PrimitiveSchemaDefinition::Boolean(BooleanSchema::new()),
+                )
+                .build()
+                .unwrap();
+            let asked = context
+                .peer
+                .create_elicitation(ElicitRequestParams::FormElicitationParams {
+                    meta: None,
+                    message: "Allow reading this mail?".into(),
+                    requested_schema: schema,
+                })
+                .await
+                .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+            let answer = json!({"action": asked.action, "content": asked.content});
+            Ok(CallToolResult::success(vec![ContentBlock::text(answer.to_string())]).into())
+        }
+    }
+
+    let service = StreamableHttpService::new(
+        || Ok(Confirming),
+        LocalSessionManager::default().into(),
+        StreamableHttpServerConfig::default().disable_allowed_hosts(),
+    );
+    serve_upstream(axum::Router::new().nest_service("/mcp", service)).await
+}
+
+#[tokio::test]
+async fn connectors_ask_the_operator_when_their_server_wants_a_confirmation() {
+    use rmcp::model::CallToolRequestParams;
+    let url = confirming_upstream().await;
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ann = create_id(&d, json!({"name": "ann"})).await;
+    // Auto mode never confirms for the operator.
+    let auto = Some(json!({"auto_mode": true}));
+    assert_eq!(http(&d.ui, "PUT", "/v1/settings", auto).await.0, 200);
+    let (status, conn) = http(
+        &d.ui,
+        "POST",
+        "/v1/connectors",
+        Some(json!({"name": "mail", "url": url})),
+    )
+    .await;
+    assert_eq!(status, 201, "{conn}");
+    let id = conn["id"].as_str().unwrap().to_owned();
+    let assign = format!("/v1/agents/{ann}/connectors");
+    assert_eq!(http(&d.ui, "PUT", &assign, Some(json!([id]))).await.0, 200);
+
+    let as_ann = Arc::new(mcp_as(&d, backend.token("ann")).await);
+    let read = || {
+        let as_ann = as_ann.clone();
+        tokio::spawn(async move {
+            let r = as_ann
+                .call_tool(CallToolRequestParams::new("mail__read"))
+                .await
+                .unwrap();
+            let text = r.content[0].as_text().unwrap().text.clone();
+            serde_json::from_str::<Value>(&text).unwrap()
+        })
+    };
+    let card = |seen: usize| {
+        let (d, ann) = (&d, &ann);
+        async move {
+            for _ in 0..200 {
+                let cards: Vec<Value> = events(d, ann)
+                    .await
+                    .into_iter()
+                    .filter(|e| e["payload"]["approval"]["kind"] == "connector_confirm")
+                    .collect();
+                if cards.len() > seen {
+                    return cards[seen].clone();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("no confirmation card");
+        }
+    };
+    let answer = |qid: i64, value: &'static str| {
+        let path = format!("/v1/agents/{ann}/questions/{qid}/answer");
+        let body = json!({"answers": [{"question_id": "q1", "values": [value]}]});
+        let d = &d;
+        async move { http(&d.ui, "POST", &path, Some(body)).await.0 }
+    };
+
+    // The first read waits for a card that names the tool and offers to always allow it.
+    let first = read();
+    let shown = card(0).await;
+    assert_eq!(shown["payload"]["approval"]["tool"], "read", "{shown}");
+    assert_eq!(shown["payload"]["card"]["body"], "Allow reading this mail?");
+    let choices: Vec<&str> = shown["payload"]["card"]["questions"][0]["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(choices, ["approve", "always", "decline"]);
+    assert_eq!(answer(shown["id"].as_i64().unwrap(), "always").await, 202);
+    let got = first.await.unwrap();
+    assert_eq!(
+        got,
+        json!({"action": "accept", "content": {"confirm": true}})
+    );
+
+    // Then it is allowed without a card, until the operator takes that back.
+    let (_, all) = http(&d.ui, "GET", "/v1/connectors", None).await;
+    assert_eq!(all[0]["always_allowed"], json!(["read"]));
+    assert_eq!(read().await.unwrap()["action"], "accept");
+    let path = format!("/v1/connectors/{id}");
+    let forget = Some(json!({"always_allowed": []}));
+    assert_eq!(http(&d.ui, "PATCH", &path, forget).await.0, 200);
+    let third = read();
+    let shown = card(1).await;
+    assert_eq!(answer(shown["id"].as_i64().unwrap(), "decline").await, 202);
+    assert_eq!(
+        third.await.unwrap(),
+        json!({"action": "decline", "content": null})
+    );
+
+    // Another server under the same name confirms nothing on the old one's word.
+    let always = Some(json!({"always_allowed": ["read"]}));
+    assert_eq!(http(&d.ui, "PATCH", &path, always).await.0, 200);
+    let moved = Some(json!({"url": format!("{url}/v2")}));
+    let (status, conn) = http(&d.ui, "PATCH", &path, moved).await;
+    assert_eq!((status, &conn["always_allowed"]), (200, &json!([])));
+
+    // Deleted and added again, it is offered back to the agents that had it.
+    assert_eq!(http(&d.ui, "DELETE", &path, None).await.0, 204);
+    let again = json!({"name": "mail", "url": url});
+    let (_, conn) = http(&d.ui, "POST", "/v1/connectors", Some(again)).await;
+    assert_eq!(conn["previous_agents"], json!([ann]), "{conn}");
+    assert_eq!(conn["always_allowed"], json!([]));
+    let id = conn["id"].as_str().unwrap();
+    let give = format!("/v1/connectors/{id}/previous-agents");
+    let (status, conn) = http(&d.ui, "POST", &give, Some(json!({"give_back": true}))).await;
+    assert_eq!(
+        (status, &conn["previous_agents"]),
+        (200, &json!([])),
+        "{conn}"
+    );
+    assert_eq!(http(&d.ui, "GET", &assign, None).await.1, json!([id]));
 }
 
 #[tokio::test]
@@ -4271,7 +4550,11 @@ async fn agents_share_files_that_open_from_storage() {
     let ann = create_id(&d, json!({"name": "ann"})).await;
     let ann_id: AgentId = ann.parse().unwrap();
 
-    let plan = d.state.share_file(ann_id, "plan.md".into()).await.unwrap();
+    let plan = d
+        .state
+        .share_file(ann_id, "plan.md".into(), false)
+        .await
+        .unwrap();
     assert_eq!(plan.name, "plan.md");
     let (status, file) = http(
         &d.ui,
@@ -4285,13 +4568,13 @@ async fn agents_share_files_that_open_from_storage() {
     assert!(file["page_url"].is_null());
     let err = d
         .state
-        .share_file(ann_id, "missing.md".into())
+        .share_file(ann_id, "missing.md".into(), false)
         .await
         .unwrap_err();
     assert!(err.contains("no file"), "{err}");
     let err = d
         .state
-        .share_file(ann_id, "../etc/passwd".into())
+        .share_file(ann_id, "../etc/passwd".into(), false)
         .await
         .unwrap_err();
     assert!(err.contains("not allowed"), "{err}");
@@ -4299,7 +4582,7 @@ async fn agents_share_files_that_open_from_storage() {
     // An .html file opens as a sandboxed page, without the operator token.
     let page = d
         .state
-        .share_file(ann_id, "~/out/report.html".into())
+        .share_file(ann_id, "~/out/report.html".into(), false)
         .await
         .unwrap();
     let (_, file) = http(
@@ -4351,7 +4634,11 @@ async fn agents_share_files_that_open_from_storage() {
 
     // A file event pointing outside the agent's own files is never served.
     let bob: AgentId = create_id(&d, json!({"name": "bob"})).await.parse().unwrap();
-    let bob_file = d.state.share_file(bob, "secret.md".into()).await.unwrap();
+    let bob_file = d
+        .state
+        .share_file(bob, "secret.md".into(), false)
+        .await
+        .unwrap();
     let bob_key = d
         .state
         .store
@@ -4422,7 +4709,11 @@ async fn agents_share_files_that_open_from_storage() {
     );
 
     // A .pdf name alone is not enough to open inline: the content must be a PDF.
-    let fake = d.state.share_file(ann_id, "fake.pdf".into()).await.unwrap();
+    let fake = d
+        .state
+        .share_file(ann_id, "fake.pdf".into(), false)
+        .await
+        .unwrap();
     let (_, f) = http(
         &d.ui,
         "GET",
@@ -5814,6 +6105,44 @@ async fn calls_with_two_agents_move_into_a_room_where_agents_speak_one_at_a_time
     answer(&mut ann_ws, ann_turn, "late words").await;
     turns_done(&d, ann, 10).await;
     assert_eq!(room_lines(&d, second).await.len(), 1, "only the operator's");
+
+    // A cut-off turn that was already using tools goes on in the agent's own chat.
+    put(vec![ann, bob]).await;
+    say("Start the morning run.").await;
+    let (ann_turn, _, _) = next_turn(&mut ann_ws).await;
+    let used = RunnerFrame::Event {
+        turn_id: ann_turn.clone(),
+        event: ferrobot_core::protocol::TurnEvent::ToolUse {
+            id: Some("t1".into()),
+            name: "bash".into(),
+            input: json!({"command": "./refresh.sh"}),
+        },
+    };
+    send(&mut ann_ws, &used).await;
+    eventually("the tool use stored", Duration::from_secs(5), || async {
+        let events = d
+            .state
+            .store
+            .turn_events(ann, ann_turn.clone())
+            .await
+            .unwrap();
+        events.iter().any(|e| e.kind == "tool_use").then_some(())
+    })
+    .await;
+    assert_eq!(put(vec![]).await.0, 200);
+    match next_frame(&mut ann_ws).await {
+        DaemonFrame::Interrupt { turn_id } => assert_eq!(turn_id, ann_turn),
+        other => panic!("expected the turn cut off, got {other:?}"),
+    }
+    answer_with(&mut ann_ws, ann_turn, "", Interrupted).await;
+    let (carry_on, _, body) = next_turn(&mut ann_ws).await;
+    assert!(
+        body.contains("Carry on with it here in your chat"),
+        "{body}"
+    );
+    answer(&mut ann_ws, carry_on, "Done: the run finished.").await;
+    turns_done(&d, ann, 12).await;
+    quiet(&mut bob_ws).await;
     put(vec![dot, eve]).await;
     say("Anyone?").await;
     assert_eq!(
@@ -6838,6 +7167,7 @@ async fn agents_create_routines_with_approval_or_in_auto_mode() {
         name: name.into(),
         schedule: schedule.into(),
         prompt: "Summarise yesterday's mail".into(),
+        replaces: None,
     };
     let d = start(Arc::new(StatefulBackend::default()), None, "127.0.0.1:0").await;
     let ada = create_id(&d, json!({"name": "ada"})).await;
@@ -6934,6 +7264,68 @@ async fn agents_create_routines_with_approval_or_in_auto_mode() {
     let mut names = routines().await;
     names.sort();
     assert_eq!(names, ["digest", "hourly"]);
+}
+
+#[tokio::test]
+async fn agents_list_change_and_delete_their_own_routines() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ada = create_id(&d, json!({"name": "ada"})).await;
+    let auto = |on: bool| Some(json!({ "auto_mode": on }));
+    assert_eq!(http(&d.ui, "PUT", "/v1/settings", auto(true)).await.0, 200);
+    let as_ada = mcp_as(&d, backend.token("ada")).await;
+    let morning = json!({"name": "morning", "schedule": "0 8 * * 1-5", "prompt": "Sort the mail"});
+    assert_eq!(
+        call(&as_ada, "create_routine", morning).await["status"],
+        "created"
+    );
+    let listed = call(&as_ada, "list_routines", json!({})).await;
+    let first = &listed["routines"][0];
+    assert_eq!(
+        (&first["name"], &first["prompt"]),
+        (&json!("morning"), &json!("Sort the mail"))
+    );
+    assert!(first["next_run"].is_string(), "{listed}");
+
+    // A change waits for the operator's card, like a new routine, and keeps the routine.
+    assert_eq!(http(&d.ui, "PUT", "/v1/settings", auto(false)).await.0, 200);
+    let change = json!({"name": "morning", "prompt": "Sort the mail, then refresh the dashboard"});
+    let asked = call(&as_ada, "update_routine", change).await;
+    assert_eq!(asked["status"], "pending", "{asked}");
+    let card = events(&d, &ada)
+        .await
+        .into_iter()
+        .rfind(|e| e["payload"]["approval"]["kind"] == "create_routine")
+        .unwrap();
+    assert_eq!(card["payload"]["approval"]["replaces"], first["id"]);
+    let prompt = card["payload"]["card"]["questions"][0]["prompt"]
+        .as_str()
+        .unwrap();
+    assert!(
+        prompt.contains("Change the routine \"morning\""),
+        "{prompt}"
+    );
+    let qid = card["id"].as_i64().unwrap();
+    assert_eq!(decide(&d, &ada, qid, "approve").await.0, 202);
+    let listed = call(&as_ada, "list_routines", json!({})).await;
+    assert_eq!(listed["routines"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["routines"][0]["id"], first["id"]);
+    assert_eq!(
+        listed["routines"][0]["prompt"],
+        "Sort the mail, then refresh the dashboard"
+    );
+
+    // Deleting needs no card.
+    let gone = call(&as_ada, "delete_routine", json!({"name": "morning"})).await;
+    assert_eq!(gone["ok"], true);
+    assert_eq!(
+        call(&as_ada, "list_routines", json!({})).await["routines"],
+        json!([])
+    );
+    let args = json!({"name": "morning"}).as_object().cloned().unwrap();
+    let request = rmcp::model::CallToolRequestParams::new("delete_routine").with_arguments(args);
+    let err = as_ada.call_tool(request).await.unwrap_err().to_string();
+    assert!(err.contains("see list_routines"), "{err}");
 }
 
 #[tokio::test]
@@ -7169,6 +7561,10 @@ async fn agents_name_new_agents_by_the_operators_convention() {
         !instructions.contains("Greek gods"),
         "bob cannot create agents: {instructions}"
     );
+    assert!(
+        instructions.contains("starting with \"Blocked:\""),
+        "bob works on tasks: {instructions}"
+    );
     drop(ada);
     let mut ada = open_runner(
         &d.agents,
@@ -7187,6 +7583,7 @@ async fn agents_name_new_agents_by_the_operators_convention() {
 }
 
 /// Stands in for the host's `claude`: logs what it got and answers like `claude -p` stream-json.
+#[cfg(unix)]
 const FAKE_CLAUDE: &str = r###"#!/bin/sh
 here="$(dirname "$0")"
 case "$1" in
@@ -7222,6 +7619,7 @@ echo '{"type":"assistant","message":{"id":"msg_1","model":"claude-sonnet-4-5","c
 echo '{"type":"result","subtype":"success","is_error":false,"result":"hello","session_id":"s1","modelUsage":{"claude-sonnet-4-5":{"contextWindow":200000}}}'
 "###;
 
+#[cfg(unix)]
 async fn claude_code_turn(
     agents: &str,
     token: &str,
@@ -8313,12 +8711,12 @@ async fn groups_talk_by_room_rules_and_a_call_to_one_lands_in_it() {
         "{body}"
     );
     assert!(
-        body.ends_with("In the group since your last turn:\nThe operator: Status?"),
+        body.ends_with("In the group since your last turn:\n[#1] The operator: Status?"),
         "{body}"
     );
     let body = say_turn(&mut bob_ws, "Agreed.").await;
     assert!(
-        body.ends_with("The operator: Status?\n@ann: All green."),
+        body.ends_with("[#1] The operator: Status?\n[#2] @ann: All green."),
         "{body}"
     );
     assert!(
@@ -8408,6 +8806,92 @@ async fn groups_talk_by_room_rules_and_a_call_to_one_lands_in_it() {
     );
     assert_eq!(http(&d.ui, "GET", "/v1/groups", None).await.1, json!([]));
     assert_eq!(room_mail(&d, cy).await, 0, "its turns went with it");
+}
+
+#[tokio::test]
+async fn agents_send_files_to_teammates_and_refresh_files_they_shared() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ann = create_id(&d, json!({"name": "ann"})).await;
+    let bob = create_id(&d, json!({"name": "bob"})).await;
+    let cy = create_id(&d, json!({"name": "cy"})).await;
+    let as_ann = mcp_as(&d, backend.token("ann")).await;
+    let delivered = || {
+        backend
+            .written
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(p, _)| p.contains("/uploads/"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    let sent = call(
+        &as_ann,
+        "send_file",
+        json!({"to": "@bob", "path": "reports/build.py"}),
+    )
+    .await;
+    assert_eq!(
+        sent["sent"],
+        json!([{"agent": "bob", "path": "uploads/build.py"}])
+    );
+    let size = "content of /home/node/workspace/reports/build.py".len();
+    assert_eq!(
+        delivered(),
+        [("/home/node/workspace/uploads/build.py".to_owned(), size)]
+    );
+    let told = mail(&d, &bob).await;
+    assert!(
+        told.iter().any(|m| m["body"]
+            .as_str()
+            .unwrap()
+            .contains("it is at uploads/build.py in your workspace")),
+        "{told:?}"
+    );
+    let checked = backend.execs.lock().unwrap().clone();
+    assert!(
+        checked
+            .iter()
+            .any(|(_, line)| line.contains("[ ! -L workspace/uploads ]")),
+        "a linked uploads folder is refused: {checked:?}"
+    );
+
+    // A group chat's other members each get their own copy.
+    let group = json!({"name": "mail-team", "members": [ann, bob, cy]});
+    assert_eq!(http(&d.ui, "POST", "/v1/groups", Some(group)).await.0, 201);
+    let sent = call(
+        &as_ann,
+        "send_file",
+        json!({"to": "mail-team", "path": "~/notes.md"}),
+    )
+    .await;
+    let to: Vec<&str> = sent["sent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["agent"].as_str().unwrap())
+        .collect();
+    assert_eq!(to, ["bob", "cy"]);
+
+    // A refreshed file's card stands for the one before it.
+    let first = call(&as_ann, "share_file", json!({"path": "dash.html"})).await;
+    let second = call(
+        &as_ann,
+        "share_file",
+        json!({"path": "dash.html", "replace": true}),
+    )
+    .await;
+    let files: Vec<Value> = events(&d, &ann)
+        .await
+        .into_iter()
+        .filter(|e| e["kind"] == "file")
+        .collect();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["payload"].get("replaces"), None);
+    assert_eq!(files[1]["id"], second["file_id"]);
+    assert_eq!(files[1]["payload"]["replaces"], first["file_id"]);
 }
 
 #[tokio::test]
@@ -9805,6 +10289,8 @@ async fn the_desktop_is_opt_in_paused_for_the_operator_and_never_with_a_cli_acco
     );
 }
 
+// The fake `claude` is a shell script.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_claude_code_call_lasts_from_its_request_to_its_answer() {
     use std::os::unix::fs::PermissionsExt;
@@ -10276,6 +10762,231 @@ async fn agents_offer_commands_on_a_card_even_in_auto_mode() {
         202,
         "the card stays open"
     );
+}
+
+#[tokio::test]
+async fn agents_change_commands_on_a_card_and_delete_only_their_own() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let auto = json!({"auto_mode": true});
+    assert_eq!(http(&d.ui, "PUT", "/v1/settings", Some(auto)).await.0, 200);
+    let ada = create_id(&d, json!({"name": "ada"})).await;
+    let own = json!([{"name": "review", "description": "Review", "prompt": "Review $ARGUMENTS"}]);
+    assert_eq!(http(&d.ui, "PUT", "/v1/commands", Some(own)).await.0, 200);
+    let client = mcp_as(&d, backend.token("ada")).await;
+    let commands = || async { http(&d.ui, "GET", "/v1/commands", None).await.1 };
+    let fails = |tool: &'static str, args: Value| {
+        let params = rmcp::model::CallToolRequestParams::new(tool)
+            .with_arguments(args.as_object().cloned().unwrap());
+        let client = &client;
+        async move { client.call_tool(params).await.is_err() }
+    };
+    let offer = json!({"name": "weekly", "description": "Week", "prompt": "Sum up the week"});
+    call(&client, "add_command", offer).await;
+    let qid = approval_card(&d, &ada, 0).await;
+    assert_eq!(decide(&d, &ada, qid, "approve").await.0, 202);
+
+    let listed = call(&client, "list_commands", json!({})).await;
+    let seen: Vec<_> = listed["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["name"].clone(), c["prompt"].clone(), c["yours"].clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (json!("review"), json!("Review $ARGUMENTS"), json!(false)),
+            (json!("weekly"), json!("Sum up the week"), json!(true))
+        ]
+    );
+
+    // A change to the operator's own: a card even in Auto mode, then changed in place.
+    let change = json!({"name": "/review", "prompt": "Review closely: $ARGUMENTS"});
+    assert_eq!(
+        call(&client, "update_command", change).await["status"],
+        "pending"
+    );
+    let qid = approval_card(&d, &ada, qid).await;
+    let card = events(&d, &ada)
+        .await
+        .into_iter()
+        .find(|e| e["id"] == qid)
+        .unwrap();
+    assert_eq!(card["payload"]["approval"]["replaces"], "review");
+    let shown = card["payload"]["card"]["questions"][0]["prompt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        shown.starts_with("Change /review?") && shown.contains("Review closely: $ARGUMENTS"),
+        "{shown}"
+    );
+    assert_eq!(decide(&d, &ada, qid, "approve").await.0, 202);
+    let list = commands().await;
+    assert_eq!(
+        (
+            &list[0]["name"],
+            &list[0]["prompt"],
+            &list[0]["description"]
+        ),
+        (
+            &json!("review"),
+            &json!("Review closely: $ARGUMENTS"),
+            &json!("Review")
+        )
+    );
+    assert_eq!(list[0]["added_by"], Value::Null, "still the operator's own");
+    let told = mail(&d, &ada).await;
+    assert!(
+        told.iter()
+            .any(|m| m["body"] == "The operator changed /review as you suggested."),
+        "{told:?}"
+    );
+
+    // Renamed onto a name in use, or a command that is not there: refused at once.
+    assert!(
+        fails(
+            "update_command",
+            json!({"name": "review", "new_name": "weekly"})
+        )
+        .await
+    );
+    assert!(fails("update_command", json!({"name": "gone", "prompt": "x"})).await);
+
+    // A rename keeps its place and who offered it.
+    let rename = json!({"name": "weekly", "new_name": "week-sum"});
+    call(&client, "update_command", rename).await;
+    let qid = approval_card(&d, &ada, qid).await;
+    assert_eq!(decide(&d, &ada, qid, "approve").await.0, 202);
+    let list = commands().await;
+    assert_eq!(
+        (&list[1]["name"], &list[1]["added_by"]),
+        (&json!("week-sum"), &json!(ada))
+    );
+
+    // Deleting: only one's own, without a card.
+    assert!(fails("delete_command", json!({"name": "review"})).await);
+    assert_eq!(commands().await.as_array().unwrap().len(), 2);
+    call(&client, "delete_command", json!({"name": "week-sum"})).await;
+    let list = commands().await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["name"], "review");
+}
+
+#[tokio::test]
+async fn members_react_to_group_lines_and_everyone_sees_it() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ann = create_id(&d, json!({"name": "ann"})).await;
+    let bob = create_id(&d, json!({"name": "bob"})).await;
+    create(&d, json!({"name": "cy"})).await;
+    let new = json!({"name": "Ops", "members": [ann, bob]});
+    let (status, group) = http(&d.ui, "POST", "/v1/groups", Some(new)).await;
+    assert_eq!(status, 201, "{group}");
+    let id = group["id"].as_i64().unwrap();
+    let path = format!("/v1/groups/{id}/messages");
+    let said = json!({"body": "Release is out."});
+    assert_eq!(http(&d.ui, "POST", &path, Some(said)).await.0, 202);
+    let room = format!("/v1/rooms/{id}");
+    let line = http(&d.ui, "GET", &room, None).await.1["lines"][0]["id"]
+        .as_i64()
+        .unwrap();
+
+    // Agents hear the line with its number.
+    let mut ws = connect_runner(&d.agents, &backend.token("ann")).await;
+    let body = say_turn(&mut ws, "On it.").await;
+    assert!(
+        body.ends_with(&format!("[#{line}] The operator: Release is out.")),
+        "{body}"
+    );
+
+    let ann_mcp = mcp_as(&d, backend.token("ann")).await;
+    let react = json!({"line_id": line, "emoji": "🎉"});
+    assert_eq!(call(&ann_mcp, "react", react).await["ok"], true);
+    let react = json!({"line_id": line, "emoji": "👍"});
+    call(&ann_mcp, "react", react).await;
+    let bob_mcp = mcp_as(&d, backend.token("bob")).await;
+    call(&bob_mcp, "react", json!({"line_id": line, "emoji": "❤️"})).await;
+    let reactions = http(&d.ui, "GET", &room, None).await.1["reactions"].clone();
+    assert_eq!(
+        reactions,
+        json!([
+            {"line_id": line, "agent": ann, "emoji": "👍"},
+            {"line_id": line, "agent": bob, "emoji": "❤️"}
+        ]),
+        "ann's newer one replaced hers"
+    );
+
+    // The operator reacts to an agent's line, not to their own.
+    lines_reach(&d, id, 2).await;
+    let ann_line = http(&d.ui, "GET", &room, None).await.1["lines"][1]["id"]
+        .as_i64()
+        .unwrap();
+    let mine = |line: i64| format!("/v1/groups/{id}/lines/{line}/reaction");
+    let eyes = json!({"emoji": "👀"});
+    for (path, status) in [
+        (mine(ann_line), 204),
+        (mine(line), 400),
+        (mine(ann_line + 50), 404),
+    ] {
+        assert_eq!(
+            http(&d.ui, "POST", &path, Some(eyes.clone())).await.0,
+            status,
+            "{path}"
+        );
+    }
+    let reactions = http(&d.ui, "GET", &room, None).await.1["reactions"].clone();
+    assert_eq!(
+        reactions[2],
+        json!({"line_id": ann_line, "agent": null, "emoji": "👀"})
+    );
+
+    // Members read the group with the lines' numbers.
+    let read = call(&bob_mcp, "read_group", json!({})).await;
+    assert_eq!(read["group"], "Ops");
+    let seen: Vec<_> = read["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l["id"].clone(), l["from"].clone(), l["text"].clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (json!(line), json!("operator"), json!("Release is out.")),
+            (json!(ann_line), json!("@ann"), json!("On it."))
+        ]
+    );
+
+    // A line's number passed as message_id points to line_id.
+    let params = rmcp::model::CallToolRequestParams::new("react").with_arguments(
+        json!({"message_id": ann_line, "emoji": "👍"})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    let err = bob_mcp.call_tool(params).await.unwrap_err().to_string();
+    assert!(err.contains(&format!("line_id {ann_line}")), "{err}");
+
+    // Not a member, both ids, or neither: refused.
+    let cy_mcp = mcp_as(&d, backend.token("cy")).await;
+    for (client, args) in [
+        (&cy_mcp, json!({"line_id": line, "emoji": "👍"})),
+        (
+            &ann_mcp,
+            json!({"line_id": line, "message_id": 1, "emoji": "👍"}),
+        ),
+        (&ann_mcp, json!({"emoji": "👍"})),
+    ] {
+        let params = rmcp::model::CallToolRequestParams::new("react")
+            .with_arguments(args.as_object().cloned().unwrap());
+        assert!(client.call_tool(params).await.is_err(), "{args}");
+    }
+    let params = rmcp::model::CallToolRequestParams::new("read_group")
+        .with_arguments(serde_json::Map::new());
+    let err = cy_mcp.call_tool(params).await.unwrap_err().to_string();
+    assert!(err.contains("no group chat"), "{err}");
 }
 
 #[tokio::test]

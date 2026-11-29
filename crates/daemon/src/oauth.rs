@@ -408,6 +408,16 @@ pub async fn start(state: &AppState, c: &Connector) -> Result<String, String> {
         tracing::error!(connector = %c.name, error = %e, "cannot read the OAuth app");
         "the secret store is unavailable".to_owned()
     })?;
+    if config.client_id.is_some()
+        && config.client_secret.is_none()
+        && config.issuer.as_deref() == Some("https://accounts.google.com")
+    {
+        return Err(format!(
+            "Google needs the client secret of {}'s OAuth app: add it in Settings → Vault, then \
+             sign in",
+            c.name
+        ));
+    }
     let mut manager = manager(state, c).await.map_err(fail)?;
     let metadata = discover(&mut manager).await.map_err(fail)?;
     check_issuer(&config, &metadata)?;
@@ -500,6 +510,9 @@ pub async fn finish(
         .await
     {
         tracing::warn!(connector = %id, error = %e, "OAuth sign-in failed");
+        let has_secret = client_config(state, id)
+            .await
+            .is_ok_and(|c| c.client_id.is_none() || c.client_secret.is_some());
         // A forged callback must not cancel the real one still on its way.
         state
             .oauth
@@ -507,7 +520,10 @@ pub async fn finish(
             .lock()
             .await
             .insert(csrf.to_owned(), waiting);
-        return Err("The sign-in failed. Try again in ferrobot.");
+        return Err(match &e {
+            AuthError::TokenExchangeFailed(text) => exchange_failure(text, has_secret),
+            _ => "The sign-in failed. Try again in ferrobot.",
+        });
     }
     if fingerprint(state, id).await.as_ref() != Some(&waiting.started) {
         let _ = state.settings.secrets.delete(&secret_key(id)).await;
@@ -526,6 +542,31 @@ pub async fn finish(
     }
     state.connectors.evict_connector(id).await;
     Ok(id)
+}
+
+/// Why the provider refused to swap the sign-in's code for tokens, from the OAuth error code in
+/// its answer (RFC 6749 5.2); its own words are never shown.
+fn exchange_failure(answer: &str, has_secret: bool) -> &'static str {
+    let code = |c: &str| {
+        answer
+            .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+            .any(|w| w == c)
+    };
+    if !has_secret && (code("invalid_client") || code("invalid_request")) {
+        "The OAuth app has no client secret in ferrobot. Add it in Settings → Vault, then sign \
+         in again."
+    } else if code("redirect_uri_mismatch") {
+        "The provider does not know ferrobot's redirect URI. Add it to the OAuth app, then sign \
+         in again."
+    } else if code("invalid_client") || code("unauthorized_client") {
+        "The provider refused the OAuth app's client ID or secret. Check both in Settings, then \
+         sign in again."
+    } else if code("invalid_grant") {
+        "The provider refused the sign-in code: it expired or the redirect URI does not match. \
+         Sign in again."
+    } else {
+        "The sign-in failed. Try again in ferrobot."
+    }
 }
 
 /// An HTTP client that sends the connector's OAuth token and refreshes it,
@@ -713,6 +754,19 @@ async fn revoke(state: &AppState, c: &Connector) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exchange_failures_say_what_to_fix_in_our_words() {
+        let answer = |code: &str| format!("Server returned error response: {code}: sk-echoed");
+        assert!(exchange_failure(&answer("invalid_client"), false).contains("no client secret"));
+        assert!(exchange_failure(&answer("invalid_client"), true).contains("client ID or secret"));
+        assert!(exchange_failure(&answer("redirect_uri_mismatch"), true).contains("redirect URI"));
+        assert!(exchange_failure(&answer("invalid_grant"), true).contains("sign-in code"));
+        assert!(!exchange_failure(&answer("invalid_client_x"), true).contains("secret"));
+        for code in ["invalid_client", "temporarily_unavailable"] {
+            assert!(!exchange_failure(&answer(code), true).contains("sk-echoed"));
+        }
+    }
 
     #[tokio::test]
     async fn refreshes_take_turns_and_a_revoked_token_expires_the_sign_in() {

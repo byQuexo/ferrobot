@@ -23,6 +23,7 @@ import {
   Sparkles,
   Trash2,
   Workflow,
+  X,
 } from "lucide-preact";
 
 import type { Connector } from "../api.ts";
@@ -218,6 +219,7 @@ export function ConnectorsSettings(props: {
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
+  const [given, setGiven] = useState(0);
   const redirectUri = connectors[0]?.redirect_uri ?? `${client.base}/v1/oauth/callback`;
 
   const run = async (action: () => Promise<unknown>): Promise<void> => {
@@ -271,7 +273,7 @@ export function ConnectorsSettings(props: {
     void Promise.all(assigned).then((pairs) => {
       setUsers(usersOf(pairs));
     });
-  }, [agents.size, connectors.length]);
+  }, [agents.size, connectors.length, given]);
 
   // While a browser sign-in is open, refresh until the daemon reports it done.
   useEffect(() => {
@@ -436,6 +438,60 @@ export function ConnectorsSettings(props: {
                       </span>
                     )}
                     <span class="small conn-users">{usedByLabel(users.get(c.id) ?? [])}</span>
+                    {c.previous_agents.length > 0 && (
+                      <div class="conn-next">
+                        <span class="small">
+                          {c.previous_agents.map((id) => agents.get(id)?.name ?? id).join(", ")} had
+                          a {c.name} connector before it was deleted.
+                        </span>
+                        <Button
+                          small
+                          variant="primary"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(async () => {
+                              await client.giveBackConnector(c.id, true);
+                              setGiven((n) => n + 1);
+                            })
+                          }
+                        >
+                          Give it back
+                        </Button>
+                        <button
+                          type="button"
+                          class="text-link small"
+                          disabled={busy}
+                          onClick={() => void run(() => client.giveBackConnector(c.id, false))}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    )}
+                    {c.always_allowed.length > 0 && (
+                      <div class="conn-always small">
+                        <span class="muted">Confirmed without asking:</span>
+                        {c.always_allowed.map((t) => (
+                          <span key={t} class="tag-chip mono">
+                            {t}
+                            <button
+                              type="button"
+                              aria-label={`Ask again before ${t}`}
+                              title="Ask again"
+                              disabled={busy}
+                              onClick={() =>
+                                void run(() =>
+                                  client.updateConnector(c.id, {
+                                    always_allowed: c.always_allowed.filter((x) => x !== t),
+                                  }),
+                                )
+                              }
+                            >
+                              <X size={12} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {need && (
                       <div class="conn-next">
                         {need === "app" && (

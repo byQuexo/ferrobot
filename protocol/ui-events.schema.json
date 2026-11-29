@@ -103,6 +103,17 @@
           },
           "type": "array"
         },
+        "thinking": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ThinkingLevel",
+              "description": "How hard the model thinks; `null` uses the provider's default."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tools": {
           "description": "Tool groups the agent may use; its connectors are its assignment.",
           "items": {
@@ -599,6 +610,17 @@
         "created_at"
       ],
       "type": "object"
+    },
+    "ThinkingLevel": {
+      "description": "How hard a model thinks: the API's own effort level, passed on as it is. Which levels a\nmodel takes depends on the model; unset uses the provider's default.",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "type": "string"
     },
     "ToolGroup": {
       "description": "A group of tools an agent can have on or off. Shell, Files and Web are the model's built-in\ntools (enforced by the runner); the others are ferrobot's own MCP tools (enforced by the daemon).",

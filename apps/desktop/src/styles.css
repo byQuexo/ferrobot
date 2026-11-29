@@ -340,7 +340,8 @@ textarea { resize: vertical; min-height: 40px; line-height: 1.5; }
 
 .bubble { max-width: min(560px, 78%); padding: 8px 12px; border-radius: var(--bubble-radius, 16px); position: relative; overflow-wrap: anywhere; }
 .bubble-user { background: var(--user-bubble); color: var(--user-text); border-bottom-right-radius: 4px; }
-.bubble-agent { flex: 1; max-width: 640px; padding: 0; border-radius: 0; background: none; }
+/* min-width and wrapping: a long word or JSON line must not push the chat sideways. */
+.bubble-agent { flex: 1; min-width: 0; max-width: 640px; padding: 0; border-radius: 0; background: none; overflow-wrap: anywhere; }
 .bubble-agent > .meta { display: block; margin-top: 2px; }
 .row-peer .bubble-agent { flex: 0 1 auto; max-width: min(560px, 78%); padding: 8px 12px; border-radius: 16px; border-top-right-radius: 4px; background: var(--surface-2); }
 .bubble-agent.streaming .rich > :last-child::after {
@@ -369,7 +370,7 @@ textarea { resize: vertical; min-height: 40px; line-height: 1.5; }
 .md-table { overflow-x: auto; margin: 0 0 8px; }
 .file-link { display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px; border: none; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font: inherit; font-family: var(--mono, ui-monospace, monospace); font-size: 0.92em; cursor: pointer; }
 .file-link:hover { text-decoration: underline; }
-.file-card { display: inline-flex; align-items: center; gap: 8px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+.file-card { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-width: 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
 .file-card:hover { border-color: var(--accent); }
 .file-card .file-name { font-weight: 500; }
 .file-view { max-height: 70vh; overflow: auto; }
@@ -1123,10 +1124,24 @@ kbd { padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 6
 .group-members legend { font-weight: 500; margin-bottom: 6px; padding: 0; }
 
 /* Reactions and attachments: an agent's emoji on the operator's message, files in the composer and on sent messages */
-.bubble-user .reaction {
-  position: absolute; left: -10px; bottom: -10px; padding: 0 6px; font-size: 14px; line-height: 22px;
+.bubble-user .reaction, .bubble-agent > .reaction {
+  position: absolute; left: -10px; bottom: -10px; display: inline-flex; gap: 4px; padding: 0 6px; font-size: 14px; line-height: 22px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface); box-shadow: var(--shadow);
 }
+/* An agent's line in a group has no box to sit on: the badge goes under it. */
+.bubble-agent > .reaction { position: relative; left: 0; bottom: 0; width: fit-content; margin-top: 4px; }
+.reaction .count { margin-left: 2px; font-size: 11.5px; color: var(--muted); }
+/* A group line's badge opens who reacted; on your lines (right side) it opens to the left. */
+.reaction-btn { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: none; background: none; color: inherit; font: inherit; line-height: inherit; cursor: pointer; }
+.reaction-who {
+  position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 20; display: flex; flex-direction: column; gap: 2px;
+  min-width: 180px; max-width: 260px; padding: 6px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); font-size: 13px; line-height: 20px; color: var(--text);
+}
+.bubble-user .reaction-who { left: auto; right: 0; }
+.reaction-who-row { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 8px; white-space: nowrap; }
+.reaction-who-row .grow { overflow: hidden; text-overflow: ellipsis; }
+.reaction-who-none { width: 20px; height: 20px; border-radius: 50%; background: var(--surface-2); }
 .via-discord {
   display: flex; align-items: center; gap: 5px; width: fit-content; margin-bottom: 6px; padding: 2px 8px 2px 3px;
   border-radius: 999px; font-size: 11.5px; font-weight: 500; background: color-mix(in srgb, #5865f2 24%, transparent);
@@ -1292,6 +1307,7 @@ kbd { padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 6
 .conn-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conn-users { color: var(--text-2); }
 .conn-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0 2px; }
+.conn-always { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 6px; }
 .conn-actions { display: flex; flex: none; gap: 2px; margin-left: auto; }
 .conn-app { flex-basis: 100%; padding-left: 48px; }
 .conn-group { margin-top: 20px; }
@@ -1415,7 +1431,7 @@ input.slider:is(:focus-visible, :active)::-moz-range-thumb { box-shadow: 0 0 0 1
 .bubble-agent:hover .pin-btn, .file-share:hover .pin-btn, .pin-btn:focus-visible, .pin-btn.on { opacity: 1; }
 .pin-btn:hover { background: var(--surface-2); color: var(--text); }
 .pin-btn.on { color: var(--accent); }
-.file-head { display: flex; align-items: center; gap: 4px; }
+.file-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .file-head .pin-btn { opacity: 1; }
 .flash { animation: pin-flash 1.6s var(--ease); border-radius: 12px; }
 @keyframes pin-flash { 0%, 60% { background: var(--accent-soft, rgba(99, 102, 241, 0.16)); } 100% { background: transparent; } }

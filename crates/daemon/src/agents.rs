@@ -11,7 +11,7 @@ use ferrobot_core::question::{
 };
 use ferrobot_core::{
     Agent, AgentId, AgentName, AvatarCharacter, Connector, MailMessage, Provider, ProviderKind,
-    Sender, ToolGroup,
+    Sender, ThinkingLevel, ToolGroup,
 };
 use ferrobot_mcp::{AgentRequestOutcome, AgentToolsOutcome, AgentToolsRequest};
 use ferrobot_store::{AgentPatch, NewAgent};
@@ -43,6 +43,8 @@ pub struct AgentSpec {
     /// daemon default for the operator).
     pub provider_id: Option<uuid::Uuid>,
     pub model: Option<String>,
+    /// How hard its model thinks; `None`: the provider's default.
+    pub thinking: Option<ThinkingLevel>,
     /// `None`: every group from the operator, the creator's own from an agent.
     pub tools: Option<Vec<ToolGroup>>,
     /// Names of the creator's connectors; `None`: all of them. The operator assigns
@@ -61,6 +63,7 @@ impl From<ferrobot_mcp::AgentRequest> for AgentSpec {
             character: r.character,
             provider_id: None,
             model: None,
+            thinking: r.thinking,
             tools: r.tools,
             connectors: r.connectors,
             tags: Vec::new(),
@@ -114,7 +117,12 @@ fn pick(mine: &[Connector], names: &[String]) -> Result<Vec<Connector>, ApiError
             mine.iter()
                 .find(|c| c.name == n.trim())
                 .cloned()
-                .ok_or_else(|| ApiError::BadRequest(format!("you have no connector {n}")))
+                .ok_or_else(|| {
+                    ApiError::BadRequest(format!(
+                        "you have no connector {n}, so you cannot give it: ask your operator to \
+                         turn it on for that agent in Edit agent"
+                    ))
+                })
         })
         .collect()
 }
@@ -395,7 +403,16 @@ const COMMANDS_NOTE: &str = "Your operator can keep reusable prompts as slash co
 message box. When they ask for the same kind of thing again, or a request would make a handy \
 reusable prompt, offer to turn it into one, e.g. \"This sounds like a good case for a command: \
 shall I add /weekly-report for you?\" If they agree or ask for one, use add_command; they approve \
-it on a card.";
+it on a card. list_commands shows the ones they have: to change one, use update_command (a card \
+too) instead of adding a second; delete_command takes back one you offered.";
+
+/// For agents with the Team group: a task's answer goes back once, so blocked and resumed work
+/// must be reported.
+const TASKS_NOTE: &str = "Tasks from other agents: your turn's final answer goes back to whoever \
+gave you the task, once. When you are blocked (waiting for your operator, a sign-in, a missing \
+tool), say so in that answer, starting with \"Blocked:\" and what would unblock you. When you \
+later carry on with a task you already answered, for example after your operator unblocked it, \
+send its outcome to whoever gave it to you with send_message: nobody hears about it otherwise.";
 
 pub(crate) const SKILLS_CLI: &str = "npx -y skills@1.9.1";
 /// For agents with a shell: skills from skills.sh, installed in their home and followed by hand,
@@ -439,6 +456,9 @@ pub(crate) async fn runner_instructions(state: &AppState, agent: &Agent) -> Stri
         parts.push(format!(
             "Name the agents you create like this (the operator's convention): {names}"
         ));
+    }
+    if agent.tools.contains(&ToolGroup::Team) {
+        parts.push(TASKS_NOTE.to_owned());
     }
     if agent.tools.contains(&ToolGroup::Shell) {
         parts.push(skills_note());
@@ -570,6 +590,26 @@ pub(crate) const NO_DAEMON_KEY: &str = "the daemon has no Anthropic key: pick a 
 
 /// Checks that the provider exists and that a model is known where the
 /// provider needs one. Returns the normalised model.
+/// A thinking level needs a provider whose requests can carry one.
+pub(crate) async fn check_thinking(
+    state: &AppState,
+    provider_id: Option<uuid::Uuid>,
+    thinking: Option<ThinkingLevel>,
+) -> Result<(), ApiError> {
+    let (Some(_), Some(id)) = (thinking, provider_id) else {
+        return Ok(());
+    };
+    let provider = state.store.get_provider(id).await?;
+    if provider.kind.takes_thinking() {
+        Ok(())
+    } else {
+        Err(ApiError::BadRequest(format!(
+            "provider {} takes no thinking level",
+            provider.name
+        )))
+    }
+}
+
 pub(crate) async fn check_model(
     state: &AppState,
     provider_id: Option<uuid::Uuid>,
@@ -679,6 +719,7 @@ pub async fn create(
         _ => (spec.provider_id, spec.model.clone()),
     };
     let model = check_model(state, provider_id, model.as_deref()).await?;
+    check_thinking(state, provider_id, spec.thinking).await?;
     let (tools, connectors) = profile(state, &spec, created_by).await?;
     let mut agent = {
         // Serialize creations so the limit holds under concurrency.
@@ -703,6 +744,7 @@ pub async fn create(
                 character: Some(spec.character),
                 provider_id: Some(provider_id),
                 model: Some(model.clone()),
+                thinking: Some(spec.thinking),
                 tools: Some(tools.clone()),
                 tags: Some(tags.clone()),
                 ..AgentPatch::default()
@@ -713,6 +755,7 @@ pub async fn create(
     agent.character = spec.character;
     agent.provider_id = provider_id;
     agent.model = model;
+    agent.thinking = spec.thinking;
     agent.tools = tools;
     if !connectors.is_empty() {
         let ids = connectors.into_iter().map(|c| c.id).collect();
@@ -746,8 +789,8 @@ pub(crate) async fn chat_of(state: &AppState, id: AgentId) -> Result<AgentId, Ap
 /// The approval card's text: everything the new agent gets, so nothing is approved unseen.
 fn card_prompt(
     name: &AgentName,
-    description: &str,
-    instructions: &str,
+    (description, instructions): (&str, &str),
+    thinking: Option<ThinkingLevel>,
     tools: &[ToolGroup],
     connectors: &[Connector],
 ) -> String {
@@ -757,6 +800,9 @@ fn card_prompt(
     }
     if !instructions.trim().is_empty() {
         let _ = write!(prompt, "\nInstructions: {instructions}");
+    }
+    if let Some(level) = thinking {
+        let _ = write!(prompt, "\nThinking: {}", level.as_str());
     }
     let names = tools.iter().map(|g| g.as_str());
     let _ = write!(prompt, "\nTools: {}", list(names));
@@ -784,7 +830,7 @@ pub(crate) async fn open_card(
     state: &AppState,
     chat: AgentId,
     card: &QuestionEvent,
-) -> Result<(i64, tokio::sync::oneshot::Receiver<bool>), ApiError> {
+) -> Result<(i64, tokio::sync::oneshot::Receiver<Vec<String>>), ApiError> {
     let payload = serde_json::to_value(card).map_err(|e| ApiError::Internal(e.to_string()))?;
     let event = state
         .store
@@ -803,15 +849,27 @@ pub(crate) async fn wait_card(
     state: &AppState,
     chat: AgentId,
     qid: i64,
-    mut rx: tokio::sync::oneshot::Receiver<bool>,
+    rx: tokio::sync::oneshot::Receiver<Vec<String>>,
 ) -> Result<Option<bool>, ApiError> {
+    let choice = wait_choice(state, chat, qid, rx).await?;
+    Ok(choice.map(|values| values.iter().any(|v| v == APPROVE)))
+}
+
+/// [`wait_card`] with the values chosen for the card's first question; empty when the answer
+/// was lost.
+pub(crate) async fn wait_choice(
+    state: &AppState,
+    chat: AgentId,
+    qid: i64,
+    mut rx: tokio::sync::oneshot::Receiver<Vec<String>>,
+) -> Result<Option<Vec<String>>, ApiError> {
     if let Ok(r) = tokio::time::timeout(state.settings.approval_timeout, &mut rx).await {
-        return Ok(Some(r.unwrap_or(false)));
+        return Ok(Some(r.unwrap_or_default()));
     }
     let _guard = state.answers.lock().await;
     if state.approvals_lock().remove(&qid).is_none() {
         // The answer raced the timeout and is already in the channel.
-        return Ok(Some(rx.try_recv().unwrap_or(false)));
+        return Ok(Some(rx.try_recv().unwrap_or_default()));
     }
     let answered = QuestionAnswered {
         question: qid,
@@ -856,7 +914,8 @@ pub async fn request(
             name: agent.name.to_string(),
         });
     }
-    let prompt = card_prompt(&name, &description, &spec.instructions, &tools, &connectors);
+    let texts = (description.as_str(), spec.instructions.as_str());
+    let prompt = card_prompt(&name, texts, spec.thinking, &tools, &connectors);
     let title = if chat == requester {
         "Approval needed".to_owned()
     } else {
@@ -896,10 +955,11 @@ pub(crate) fn decide(state: &AppState, qid: i64, answers: &[QuestionAnswer]) -> 
     let Some(tx) = state.approvals_lock().remove(&qid) else {
         return false;
     };
-    let approved = answers
+    let values = answers
         .first()
-        .is_some_and(|a| a.values.iter().any(|v| v == APPROVE));
-    tx.send(approved).is_ok()
+        .map(|a| a.values.clone())
+        .unwrap_or_default();
+    tx.send(values).is_ok()
 }
 
 #[cfg(test)]
@@ -915,8 +975,8 @@ mod tests {
         );
         let prompt = card_prompt(
             &AgentName::parse("scout").unwrap(),
-            "Research",
-            &long,
+            ("Research", &long),
+            Some(ThinkingLevel::High),
             &[Team],
             &[],
         );
@@ -924,6 +984,7 @@ mod tests {
             prompt.contains(&long),
             "nothing past 600 characters is hidden"
         );
+        assert!(prompt.contains("\nThinking: high"), "{prompt}");
     }
 
     #[test]

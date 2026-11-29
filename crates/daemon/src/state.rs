@@ -270,7 +270,7 @@ pub struct AppState {
     /// Serializes agent creation so the agent limit holds.
     pub creating: Arc<tokio::sync::Mutex<()>>,
     /// Approval cards waiting for the operator, by `question` event id.
-    pub approvals: Arc<Mutex<HashMap<i64, oneshot::Sender<bool>>>>,
+    pub approvals: Arc<Mutex<HashMap<i64, oneshot::Sender<Vec<String>>>>>,
     /// Cached Google access token for Vertex providers and when it was minted.
     pub gcloud_token: Arc<tokio::sync::Mutex<crate::proxy::CachedToken>>,
     /// `ChatGPT` sign-ins and cached tokens of Codex providers.
@@ -350,7 +350,9 @@ impl AppState {
         }
     }
 
-    pub(crate) fn approvals_lock(&self) -> MutexGuard<'_, HashMap<i64, oneshot::Sender<bool>>> {
+    pub(crate) fn approvals_lock(
+        &self,
+    ) -> MutexGuard<'_, HashMap<i64, oneshot::Sender<Vec<String>>>> {
         crate::lock(&self.approvals)
     }
 
@@ -478,6 +480,11 @@ impl ferrobot_mcp::MailboxNotifier for AppState {
 
     fn memory_changed(&self, agent: AgentId) {
         self.publish(UiEvent::MemoryChanged { agent_id: agent });
+    }
+
+    fn routines_changed(&self, agent: AgentId) {
+        self.scheduler.notify_one();
+        self.publish(UiEvent::RoutinesChanged { agent_id: agent });
     }
 
     fn global_memory_changed(&self) {
@@ -626,6 +633,30 @@ impl ferrobot_mcp::MailboxNotifier for AppState {
         })
     }
 
+    fn commands(
+        &self,
+    ) -> ferrobot_mcp::BoxFuture<Result<Vec<ferrobot_mcp::CommandSummary>, String>> {
+        let state = self.clone();
+        Box::pin(async move {
+            crate::api::commands::summaries(&state)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn delete_command(
+        &self,
+        requester: AgentId,
+        name: String,
+    ) -> ferrobot_mcp::BoxFuture<Result<(), String>> {
+        let state = self.clone();
+        Box::pin(async move {
+            crate::api::commands::delete_own(&state, requester, &name)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
     fn has_goal(&self, agent: AgentId) -> ferrobot_mcp::BoxFuture<bool> {
         let state = self.clone();
         Box::pin(async move { crate::goal::get(&state, agent).await.is_some() })
@@ -674,9 +705,20 @@ impl ferrobot_mcp::MailboxNotifier for AppState {
         &self,
         agent: AgentId,
         path: String,
+        replace: bool,
     ) -> ferrobot_mcp::BoxFuture<Result<ferrobot_mcp::SharedFile, String>> {
         let state = self.clone();
-        Box::pin(async move { crate::files::share(&state, agent, &path).await })
+        Box::pin(async move { crate::files::share(&state, agent, &path, replace).await })
+    }
+
+    fn send_file(
+        &self,
+        from: AgentId,
+        to: Vec<AgentId>,
+        path: String,
+    ) -> ferrobot_mcp::BoxFuture<Result<Vec<String>, String>> {
+        let state = self.clone();
+        Box::pin(async move { crate::files::send(&state, from, &to, &path).await })
     }
 
     fn connector_tools(&self, agent: AgentId) -> ferrobot_mcp::BoxFuture<Vec<rmcp::model::Tool>> {
