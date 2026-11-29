@@ -164,6 +164,7 @@ tested against fakes on a machine without KVM.
 | v0.1.10 | done | Cards answered from Discord, agents posting to Discord on their own, emoji-only replies, more Appearance settings, a faster first wake and smaller updates. |
 | v0.1.11 | done | A desktop for each agent that you can watch and take over, files and a console in the Computer tab, a quicker model in calls, calls among agents, Stop for a chain of work, Add CLI with accounts, per-tool connector scopes, agents keeping a knowledge base about you, and fixes from a security review. |
 | v0.1.12 | done | Tasks that ask, plan and go step by step, a task agent that rates its teammates' risky steps, what fills an agent's context, slash commands and skills from skills.sh. |
+| v0.1.13 | done | Agents kept off this computer and its local network by default (a setting they know about), one keychain prompt per update on macOS, a daemon left over by an update replaced, a tidier context popover. |
 
 Ideas beyond this list are on [[Ideas]].
 

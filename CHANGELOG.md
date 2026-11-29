@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-11-29
+
 ### Added
 
 - **Keep agents off this computer** (Settings → Agents, on by default): agents' computers reach the internet and ferrobot but not services on this computer, your local network or each other. Turn it off to let agents use a server you run here; every agent is told which it is, so it can tell you. Docker only. The runner image now has `iptables`, which only a short-lived helper outside the agent's control runs.
@@ -518,7 +520,8 @@ First public release.
   allowlist per API family, no redirects, header allowlists both ways, agent
   tokens blanked in committed images.
 
-[Unreleased]: https://github.com/byQuexo/ferrobot/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/byQuexo/ferrobot/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/byQuexo/ferrobot/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/byQuexo/ferrobot/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/byQuexo/ferrobot/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/byQuexo/ferrobot/compare/v0.1.9...v0.1.10
