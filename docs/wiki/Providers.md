@@ -233,7 +233,7 @@ that no key reaches the sandbox env, files or logs.
 | `openai_compatible` | Yes, against Ollama. |
 | `codex` | Only against Ollama's Responses API. No OpenAI key used; a real ChatGPT sign-in was never tried, and whether ChatGPT's backend accepts these requests is unverified. |
 | `gemini_cli` | No: a fake Gemini API only. |
-| `claude_code` | Yes, on macOS with Claude Code 2.1.330 and a claude.ai login: greeting, `bash`, `write_file`, `read_file` and `remember` in a Docker sandbox, a resumed session and a stopped turn. Windows never. |
+| `claude_code` | Yes, on macOS with Claude Code 2.1.330 and a claude.ai login: greeting, `bash`, `write_file`, `read_file` and `remember` in a Docker sandbox, a resumed session and a stopped turn. Also used on Windows. |
 | `openrouter` | Yes: in daily use since November 2026, with prompt caching and sticky routing. |
 | `openai`, `gemini` | No: fake upstreams only. Gemini's endpoint with these tool schemas is untested. |
 | `bedrock`, `vertex` | No: request shapes were checked by capturing the Claude SDK's requests against a local server. No AWS or GCP call. |
