@@ -6,6 +6,7 @@ import { Check, ChevronLeft, CircleHelp } from "lucide-preact";
 
 import type { Agent, QuestionAnswer, QuestionAnswered, QuestionCard as Card } from "../api.ts";
 import { useApp } from "../context.ts";
+import { HandOverScreen } from "./Desktop.tsx";
 import { RichText } from "./RichText.tsx";
 import { Button } from "./ui.tsx";
 
@@ -47,6 +48,8 @@ export function QuestionCardView(props: {
   id: number;
   card: Card;
   answered: QuestionAnswered | null;
+  /** Show the agent's live screen, which the operator can use (`hand_over`). */
+  screen?: boolean;
 }): JSX.Element {
   const { card, answered, agent } = props;
   const { client, run, agents } = useApp();
@@ -64,7 +67,9 @@ export function QuestionCardView(props: {
         {card.title ?? (total === 1 ? "A question for you" : "A few questions for you")}
       </span>
       <span class="spacer" />
-      {answered ? (
+      {answered?.timed_out ? (
+        <span class="qcard-done">No answer</span>
+      ) : answered ? (
         <span class="qcard-done">
           <Check size={16} /> Answered
           {answered.answered_by && ` by @${agents.get(answered.answered_by)?.name ?? "an agent"}`}
@@ -172,6 +177,7 @@ export function QuestionCardView(props: {
       >
         {head}
         {body}
+        {props.screen && <HandOverScreen agent={agent.id} name={agent.name} />}
         <p class="qcard-prompt">
           <CircleHelp size={16} /> {q.prompt}
         </p>

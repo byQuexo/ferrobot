@@ -162,6 +162,9 @@ Principles:
   archives, `--storage-url` (default: the data dir; `s3://` for S3/R2).
 - `crates/daemon/src/update.rs` — `/v1/update` status; `update/source.rs` — a
   debug build pulls `main`, rebuilds and re-execs itself (debug builds only).
+- `crates/daemon/src/cleanup.rs` — daily removal of runner images nothing uses (`collect_garbage` on
+  the backend: older version tags of the runner image, this daemon's replaced CLI images, untagged
+  images with the runner's source label); never containers, volumes, snapshots or archives.
 - `crates/daemon/src/lifecycle.rs`, `supervisor.rs`, `scheduler.rs`, `runner_ws.rs`; `lifecycle.rs`
   also writes the default skills (`crates/daemon/src/skills/`, find-skills, pinned) into each
   computer's `~/.agents/skills`.
@@ -200,7 +203,9 @@ Principles:
   packages ride on the CLIs image (`clis.rs`, `desktop` flag), started on demand; the operator's
   view is `/v1/agents/{id}/screen` (x11vnc in inetd mode behind socat over a streaming exec, no
   port; `?control=true` takes it over and pauses the agent's `desktop` tool); agents act through
-  the opt-in Desktop group (xdotool, scrot). UI: `apps/desktop/src/components/Desktop.tsx` (noVNC).
+  the opt-in Desktop group (xdotool, scrot), and `hand_over` puts a card with the live screen in
+  the agent's chat for a step only the operator does (a sign-in; `screen` on the card, app only).
+  UI: `apps/desktop/src/components/Desktop.tsx` (noVNC).
 - `crates/daemon/src/tasks.rs` — tracked tasks: automatic report and reminder;
   `crates/store/src/tasks.rs` — task state from `task` events and the mailbox.
 - `crates/mcp/src/tools.rs` — MCP tools; `crates/mcp/src/lib.rs` — `MailboxNotifier`.

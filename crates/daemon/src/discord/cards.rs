@@ -96,6 +96,9 @@ async fn post_card(
 
 /// The question Discord may answer, or `None` when the card stays in the app.
 fn in_discord(card: &QuestionEvent) -> Option<Question> {
+    if card.screen {
+        return None;
+    }
     if matches!(
         card.approval,
         Some(
@@ -421,8 +424,12 @@ mod tests {
             },
             approval,
             turn_id: None,
+            screen: false,
         };
         assert!(in_discord(&card(None, vec![single(false)])).is_some());
+        let mut on_screen = card(None, vec![single(false)]);
+        on_screen.screen = true;
+        assert!(in_discord(&on_screen).is_none(), "the screen is in the app");
         assert!(in_discord(&card(None, vec![single(false), single(false)])).is_none());
         let secret = Question {
             kind: QuestionKind::Secret,

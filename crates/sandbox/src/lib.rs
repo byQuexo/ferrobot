@@ -21,6 +21,15 @@ pub use local::{LocalProcessBackend, LocalProcessConfig};
 pub use path::SandboxPath;
 pub use sprites::{SpritesBackend, SpritesConfig};
 
+/// What [`SandboxBackend::collect_garbage`] removed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Garbage {
+    /// Tagged images removed.
+    pub images: usize,
+    /// Space the engine reported freed by removing untagged ones.
+    pub bytes: u64,
+}
+
 /// Upper bound for captured exec output per stream.
 pub const MAX_EXEC_OUTPUT: usize = 1024 * 1024;
 
@@ -241,6 +250,14 @@ pub trait SandboxBackend: Send + Sync + std::fmt::Debug {
     ) -> Result<bool, SandboxError> {
         let _ = (sandbox, image);
         Ok(false)
+    }
+
+    /// Removes images of this backend that nothing needs any more: older runner versions, this
+    /// daemon's CLI images other than `keep` and untagged leftovers. Images a sandbox still uses
+    /// stay. Never touches sandboxes, disks or snapshots.
+    async fn collect_garbage(&self, keep: Option<&str>) -> Result<Garbage, SandboxError> {
+        let _ = keep;
+        Ok(Garbage::default())
     }
 
     /// Whether [`isolate`](Self::isolate) works here.

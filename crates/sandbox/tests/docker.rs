@@ -354,3 +354,46 @@ async fn isolation_blocks_the_host_except_the_daemon() {
     assert!(reaches(port(&other)).await, "reachable when off");
     backend.destroy(&h, true).await.unwrap();
 }
+
+#[tokio::test]
+async fn garbage_is_only_older_runner_versions() {
+    use bollard::query_parameters::{
+        ListImagesOptionsBuilder, RemoveImageOptions, TagImageOptionsBuilder,
+    };
+    let docker = bollard::Docker::connect_with_local_defaults().unwrap();
+    let base =
+        std::env::var("FERROBOT_TEST_IMAGE").unwrap_or_else(|_| "ferrobot-runner:dev".into());
+    let repo = format!("ferrobot-gc-test-{}", std::process::id());
+    for tag in ["0.1.0", "0.2.0", "dev"] {
+        let options = TagImageOptionsBuilder::default()
+            .repo(&repo)
+            .tag(tag)
+            .build();
+        docker.tag_image(&base, Some(options)).await.unwrap();
+    }
+    let backend = DockerBackend::connect(DockerConfig {
+        image: format!("{repo}:0.2.0"),
+        ..DockerConfig::default()
+    })
+    .expect("docker client");
+    let gone = backend.collect_garbage(None).await.unwrap();
+    assert_eq!(gone.images, 1, "only the older version");
+    let filters = std::collections::HashMap::from([("reference", vec![repo.clone()])]);
+    let options = ListImagesOptionsBuilder::default()
+        .filters(&filters)
+        .build();
+    let mut tags: Vec<String> = docker
+        .list_images(Some(options))
+        .await
+        .unwrap()
+        .into_iter()
+        .flat_map(|i| i.repo_tags)
+        .collect();
+    tags.sort();
+    assert_eq!(tags, [format!("{repo}:0.2.0"), format!("{repo}:dev")]);
+    for tag in tags {
+        let _ = docker
+            .remove_image(&tag, None::<RemoveImageOptions>, None)
+            .await;
+    }
+}

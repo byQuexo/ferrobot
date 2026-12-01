@@ -104,6 +104,13 @@ impl SandboxBackend for StatefulBackend {
         self.log(format!("build {}", set.join(" ")));
         Ok((!set.is_empty()).then(|| format!("fake:clis-{}", set.join("-"))))
     }
+    async fn collect_garbage(
+        &self,
+        keep: Option<&str>,
+    ) -> Result<ferrobot_sandbox::Garbage, SandboxError> {
+        self.log(format!("collect_garbage keep={keep:?}"));
+        Ok(ferrobot_sandbox::Garbage::default())
+    }
     async fn is_stale(&self, h: &SandboxHandle, image: Option<&str>) -> Result<bool, SandboxError> {
         let images = self.images.lock().unwrap();
         Ok(images.get(&h.id).is_some_and(|i| i.as_deref() != image))
@@ -792,6 +799,13 @@ async fn cli_image_reaches_new_and_woken_sandboxes() {
     .await;
     assert_eq!(status, 204);
 
+    let cleanups = || {
+        backend
+            .calls()
+            .into_iter()
+            .filter(|c| c.starts_with("collect_garbage"))
+            .collect::<Vec<_>>()
+    };
     let gate = backend.build_gate.lock().await;
     let (status, v) = put(json!(["tree", "jq", "jq"])).await;
     assert_eq!(status, 200, "{v}");
@@ -801,12 +815,24 @@ async fn cli_image_reaches_new_and_woken_sandboxes() {
     );
     let (status, _) = put(json!(["jq"])).await;
     assert_eq!(status, 409, "one build at a time");
+    ferrobot_daemon::cleanup::collect(&d.state).await;
+    assert_eq!(
+        cleanups(),
+        Vec::<String>::new(),
+        "not while an image builds"
+    );
     drop(gate);
     eventually("the image build", Duration::from_secs(5), || async {
         let (_, v) = http(&d.ui, "GET", "/v1/clis", None).await;
         (v["status"] == "ready").then_some(())
     })
     .await;
+    ferrobot_daemon::cleanup::collect(&d.state).await;
+    assert_eq!(
+        cleanups(),
+        ["collect_garbage keep=Some(\"fake:clis-jq-tree\")"],
+        "the current CLI image stays"
+    );
     let image = Some("fake:clis-jq-tree".to_owned());
     let image_of = |name: &str| backend.images.lock().unwrap().get(name).cloned();
 
@@ -3961,6 +3987,12 @@ async fn connectors_sign_in_with_oauth() {
     assert_eq!(r.structured_content.unwrap()["agents"][0]["name"], "up");
     assert!(seen.lock().unwrap().iter().any(|h| h == "Bearer at-1"));
 
+    // Other scopes need a new sign-in: the old one carries the scopes it asked for.
+    let path = format!("/v1/connectors/{id}");
+    let (status, conn) = http(&d.ui, "PATCH", &path, Some(json!({"scopes": ["read"]}))).await;
+    assert_eq!((status, &conn["signed_in"]), (200, &json!(false)), "{conn}");
+    assert_eq!(conn["scopes"], json!(["read"]));
+
     // Signing out drops the tokens and the tools.
     let (status, _) = http(&d.ui, "DELETE", &format!("/v1/connectors/{id}/oauth"), None).await;
     assert_eq!(status, 204);
@@ -6959,6 +6991,53 @@ async fn usage_totals_add_up_in_every_grouping() {
 }
 
 #[tokio::test]
+async fn an_agents_connector_asks_only_for_the_scopes_on_its_card() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ann = create_id(&d, json!({"name": "ann"})).await;
+    let as_ann = mcp_as(&d, backend.token("ann")).await;
+    let args = json!({"name": "stats", "url": "https://mcp.example.com/mcp", "auth": "oauth",
+        "scopes": ["dashboard:read", "query:read"], "reason": "Read the weekly numbers"});
+    let qid = call(&as_ann, "add_connector", args).await["question_id"]
+        .as_i64()
+        .unwrap();
+    let card = events(&d, &ann)
+        .await
+        .into_iter()
+        .find(|e| e["id"] == qid)
+        .unwrap();
+    let prompt = card["payload"]["card"]["questions"][0]["prompt"]
+        .as_str()
+        .unwrap();
+    assert!(
+        prompt.contains("Access: dashboard:read query:read"),
+        "{prompt}"
+    );
+    assert_eq!(decide(&d, &ann, qid, "approve").await.0, 202);
+    let (_, all) = http(&d.ui, "GET", "/v1/connectors", None).await;
+    assert_eq!(all[0]["scopes"], json!(["dashboard:read", "query:read"]));
+    assert_eq!(all[0]["client_id"], Value::Null, "no own app needed");
+
+    // Without scopes the card says the agent gets everything the server offers.
+    let args = json!({"name": "all", "url": "https://mcp.example.com/mcp", "auth": "oauth"});
+    let qid = call(&as_ann, "add_connector", args).await["question_id"]
+        .as_i64()
+        .unwrap();
+    let card = events(&d, &ann)
+        .await
+        .into_iter()
+        .find(|e| e["id"] == qid)
+        .unwrap();
+    let prompt = card["payload"]["card"]["questions"][0]["prompt"]
+        .as_str()
+        .unwrap();
+    assert!(
+        prompt.contains("Access: everything the server offers"),
+        "{prompt}"
+    );
+}
+
+#[tokio::test]
 async fn agents_get_connectors_through_a_card_whose_token_they_never_see() {
     use rmcp::model::CallToolRequestParams;
     const TOKEN: &str = "tok-zebra-4471";
@@ -7264,6 +7343,110 @@ async fn agents_create_routines_with_approval_or_in_auto_mode() {
     let mut names = routines().await;
     names.sort();
     assert_eq!(names, ["digest", "hourly"]);
+}
+
+#[tokio::test]
+async fn cards_go_to_the_nearest_agent_the_operator_talks_to_and_old_ones_close() {
+    use ferrobot_mcp::{RoutineRequest, RoutineRequestOutcome};
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ann = create_id(&d, json!({"name": "ann"})).await;
+    let made = |name: &'static str, by: String| {
+        let d = &d;
+        async move {
+            ferrobot_daemon::agents::create(&d.state, agent_spec(name), Some(by.parse().unwrap()))
+                .await
+                .unwrap()
+                .id
+        }
+    };
+    let cap = made("cap", ann.clone()).await;
+    let vis = made("vis", cap.to_string()).await;
+    let routine = |agent: AgentId, name: &str| {
+        let request = RoutineRequest {
+            name: name.into(),
+            schedule: "@daily".into(),
+            prompt: "Check the board".into(),
+            replaces: None,
+        };
+        let d = &d;
+        async move {
+            match d.state.request_routine(agent, request).await.unwrap() {
+                RoutineRequestOutcome::Pending { question_id } => question_id,
+                other @ RoutineRequestOutcome::Created { .. } => {
+                    panic!("expected a card, got {other:?}")
+                }
+            }
+        }
+    };
+    let in_chat = |chat: String, qid: i64| {
+        let d = &d;
+        async move { events(d, &chat).await.iter().any(|e| e["id"] == qid) }
+    };
+
+    // Nobody but ann is talked to: every card of the chain shows in ann's chat.
+    let qid = routine(vis, "first").await;
+    assert!(in_chat(ann.clone(), qid).await);
+
+    // Once the operator writes to cap, cap's and vis's cards show in cap's chat.
+    let path = format!("/v1/agents/{cap}/messages");
+    assert_eq!(
+        http(&d.ui, "POST", &path, Some(json!({"body": "make vis"})))
+            .await
+            .0,
+        202
+    );
+    let qid = routine(vis, "second").await;
+    assert!(
+        in_chat(cap.to_string(), qid).await,
+        "vis's card in cap's chat"
+    );
+    let qid = routine(cap, "third").await;
+    assert!(
+        in_chat(cap.to_string(), qid).await,
+        "cap's own card in its chat"
+    );
+
+    // cap asks on its own card; vis still asks through cap.
+    let card = json!({"questions": [{"prompt": "Which board?", "kind": "text"}]});
+    let asked = call(
+        &mcp_as(&d, backend.token("cap")).await,
+        "ask_user",
+        card.clone(),
+    )
+    .await;
+    let qid = asked["question_id"].as_i64().unwrap();
+    assert!(in_chat(cap.to_string(), qid).await, "{asked}");
+    let relayed = call(&mcp_as(&d, backend.token("vis")).await, "ask_user", card).await;
+    assert!(
+        relayed["note"]
+            .as_str()
+            .unwrap()
+            .contains("teammate that created you"),
+        "{relayed}"
+    );
+
+    // Cards left unanswered long enough close and stop counting as waiting.
+    let waiting = |id: String| {
+        let d = &d;
+        async move {
+            http(&d.ui, "GET", &format!("/v1/agents/{id}"), None)
+                .await
+                .1["waiting"]
+                .clone()
+        }
+    };
+    assert_eq!(waiting(cap.to_string()).await, 3);
+    let later = time::OffsetDateTime::now_utc() + Duration::from_secs(60);
+    ferrobot_daemon::agents::expire_cards_before(&d.state, later).await;
+    assert_eq!(waiting(cap.to_string()).await, 0);
+    assert_eq!(waiting(ann.clone()).await, 0);
+    let closed = events(&d, &cap.to_string())
+        .await
+        .into_iter()
+        .filter(|e| e["kind"] == "question_answered" && e["payload"]["timed_out"] == true)
+        .count();
+    assert_eq!(closed, 3);
 }
 
 #[tokio::test]
@@ -10210,6 +10393,42 @@ async fn the_desktop_is_opt_in_paused_for_the_operator_and_never_with_a_cli_acco
     drop(control);
     let back = desktop(json!({"action": "screenshot"})).await.unwrap();
     assert_ne!(back.is_error, Some(true));
+
+    // A step only the operator can do goes on a card with the screen; the answer comes back.
+    let ask = |what: &str| {
+        mcp.call_tool(
+            rmcp::model::CallToolRequestParams::new("hand_over")
+                .with_arguments(json!({ "what": what }).as_object().cloned().unwrap()),
+        )
+    };
+    assert!(ask("  ").await.is_err(), "says what to do");
+    let asked = ask("Sign in to example.com, then hand the screen back.")
+        .await
+        .unwrap();
+    let qid = asked.structured_content.unwrap()["question_id"]
+        .as_i64()
+        .unwrap();
+    let card = events(&d, &ada_id)
+        .await
+        .into_iter()
+        .find(|e| e["id"] == qid)
+        .unwrap();
+    assert_eq!(card["payload"]["screen"], true, "{card}");
+    assert_eq!(
+        card["payload"]["card"]["body"],
+        "Sign in to example.com, then hand the screen back."
+    );
+    let path = format!("/v1/agents/{ada_id}/questions/{qid}/answer");
+    let done = json!({"answers": [{"question_id": "q1", "values": ["done"]}]});
+    assert_eq!(http(&d.ui, "POST", &path, Some(done)).await.0, 202);
+    let told = mail(&d, &ada_id).await;
+    assert!(
+        told.iter().any(|m| m["body"]
+            .as_str()
+            .unwrap()
+            .contains("Finished on the screen? Done")),
+        "{told:?}"
+    );
 
     // Never both a CLI account and the desktop, whichever comes first.
     let lend = |agent: &str| {

@@ -56,6 +56,8 @@ pub struct ConnectorRequest {
     pub command: Option<Vec<String>>,
     pub token_env: Option<String>,
     pub auth: ferrobot_core::ConnectorAuth,
+    /// For `oauth`: the scopes to ask for at sign-in; empty: everything the server offers.
+    pub scopes: Vec<String>,
     /// Why the agent wants it, shown on the card.
     pub reason: String,
 }
@@ -361,6 +363,12 @@ pub trait MailboxNotifier: Send + Sync + 'static {
         action: DesktopAction,
     ) -> BoxFuture<Result<rmcp::model::CallToolResult, String>> {
         let _ = (agent, action);
+        Box::pin(async { Err("there is no desktop here".to_owned()) })
+    }
+    /// Shows the operator a card with `agent`'s live screen, asking them to do `what` there
+    /// themselves; the card's id. Their answer reaches the agent as a message.
+    fn hand_over(&self, agent: AgentId, what: String) -> BoxFuture<Result<i64, String>> {
+        let _ = (agent, what);
         Box::pin(async { Err("there is no desktop here".to_owned()) })
     }
     /// Whether voice is on and has a key; only then is `call_agents` listed.

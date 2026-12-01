@@ -73,6 +73,11 @@ function AppFields(props: {
             onChange({ ...draft, clientId: e.currentTarget.value });
           }}
         />
+        <span class="hint">
+          Only for providers without automatic registration (Google, GitHub, Slack): create an OAuth
+          app there and add this redirect URI: <code>{props.redirectUri}</code>. Its client secret
+          goes in Vault.
+        </span>
       </label>
       <label>
         Issuer
@@ -99,9 +104,8 @@ function AppFields(props: {
           }}
         />
         <span class="hint">
-          For providers without automatic registration (Google, GitHub, Slack): create an OAuth app
-          there and add this redirect URI: <code>{props.redirectUri}</code>. Its client secret goes
-          in Vault.
+          What the sign-in asks for, such as only the read scopes; empty asks for everything the
+          server offers. Changing them signs the connector out, so the next sign-in asks for them.
         </span>
       </label>
     </>
@@ -438,6 +442,11 @@ export function ConnectorsSettings(props: {
                       </span>
                     )}
                     <span class="small conn-users">{usedByLabel(users.get(c.id) ?? [])}</span>
+                    {c.scopes.length > 0 && (
+                      <span class="small muted conn-url" title={c.scopes.join(" ")}>
+                        Access: {c.scopes.join(" ")}
+                      </span>
+                    )}
                     {c.previous_agents.length > 0 && (
                       <div class="conn-next">
                         <span class="small">
@@ -582,7 +591,7 @@ export function ConnectorsSettings(props: {
                       <ListChecks size={16} />
                     </IconButton>
                     <IconButton
-                      label={`OAuth app of ${c.name}`}
+                      label={`Sign-in and scopes of ${c.name}`}
                       pressed={editApp?.id === c.id}
                       onClick={() => {
                         toggleApp(c);

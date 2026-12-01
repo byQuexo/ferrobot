@@ -773,17 +773,62 @@ pub(crate) fn shorten(s: &str, max: usize) -> String {
     }
 }
 
-/// The agent at the top of `id`'s creation chain, created by the operator:
-/// its chat is where the operator talks.
+/// The chat where the operator sees `id`'s cards: the nearest agent up its creation chain, `id`
+/// itself first, that the operator writes to, else the agent at the top of the chain.
 pub(crate) async fn chat_of(state: &AppState, id: AgentId) -> Result<AgentId, ApiError> {
     let mut current = id;
     for _ in 0..16 {
+        if state.store.talked_to(current).await? {
+            break;
+        }
         match state.store.get_agent(current).await?.created_by {
             Some(parent) if state.store.get_agent(parent).await.is_ok() => current = parent,
             _ => break,
         }
     }
     Ok(current)
+}
+
+/// How long a card waits for the operator before it closes unanswered.
+const CARD_TTL: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+
+/// Closes cards left unanswered for [`CARD_TTL`] as timed out, so they stop counting as waiting.
+/// The agent is not told: it moved on long ago.
+pub async fn expire_cards(state: &AppState) {
+    expire_cards_before(state, time::OffsetDateTime::now_utc() - CARD_TTL).await;
+}
+
+/// [`expire_cards`] for cards raised before `before` (public for tests).
+pub async fn expire_cards_before(state: &AppState, before: time::OffsetDateTime) {
+    let open = match state.store.open_questions_before(before).await {
+        Ok(open) => open,
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot list old cards");
+            return;
+        }
+    };
+    for (chat, question) in open {
+        let _guard = state.answers.lock().await;
+        if !matches!(
+            state.store.question_answered(chat, question).await,
+            Ok(false)
+        ) {
+            continue;
+        }
+        state.approvals_lock().remove(&question);
+        let answered = QuestionAnswered {
+            question,
+            answers: Vec::new(),
+            message_id: None,
+            timed_out: true,
+            answered_by: None,
+            assessment: None,
+        };
+        if let Err(e) = record_answer(state, chat, answered).await {
+            tracing::warn!(error = %e, question, "cannot close an old card");
+        }
+        state.publish_agent(chat).await;
+    }
 }
 
 /// The approval card's text: everything the new agent gets, so nothing is approved unseen.

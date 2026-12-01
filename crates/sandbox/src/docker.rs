@@ -13,8 +13,9 @@ use bollard::query_parameters::{
     BuildImageOptionsBuilder, CommitContainerOptionsBuilder, CreateContainerOptionsBuilder,
     CreateImageOptionsBuilder, DownloadFromContainerOptionsBuilder, ImportImageOptionsBuilder,
     InspectContainerOptions, ListImagesOptionsBuilder, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveImageOptionsBuilder,
-    RemoveVolumeOptions, StopContainerOptionsBuilder, UploadToContainerOptionsBuilder,
+    PruneImagesOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions,
+    RemoveImageOptionsBuilder, RemoveVolumeOptions, StopContainerOptionsBuilder,
+    UploadToContainerOptionsBuilder,
 };
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
@@ -34,6 +35,8 @@ const LABEL_MANAGED: &str = "dev.ferrobot.managed";
 /// On the short-lived containers that set an agent computer's network rules.
 const LABEL_HELPER: &str = "dev.ferrobot.helper";
 const ISOLATE: &str = include_str!("isolate.sh");
+/// On every runner image (`runner/Dockerfile`); untagged images with it are the daemon's to prune.
+const SOURCE_LABEL: &str = "org.opencontainers.image.source=https://github.com/byQuexo/ferrobot";
 /// Image repository for archived sandboxes (separate from snapshots).
 const ARCHIVE_REPO: &str = "ferrobot-archive";
 const TOKEN_VAR: &str = "FERROBOT_AGENT_TOKEN";
@@ -70,6 +73,29 @@ fn cli_tag(owner: &str, base_id: &str, packages: &[String]) -> String {
 /// Whether a sandbox from image `current` (name) should be recreated to run `wanted` (`None`:
 /// `base`); snapshot and archive containers keep their root filesystem. `ids`: (the image id it
 /// runs, the id `wanted` names now) when the names match, so a rebuilt image counts as new.
+/// `repo:tag` split at the tag's colon, not a registry port's.
+fn split_image(image: &str) -> Option<(&str, &str)> {
+    let (repo, tag) = image.rsplit_once(':')?;
+    (!tag.contains('/') && !repo.is_empty() && !tag.is_empty()).then_some((repo, tag))
+}
+
+/// A release's tag (`0.1.14`, `1.2.0-rc.1`), not a name like `dev` or `clis-...`.
+fn is_version(tag: &str) -> bool {
+    tag.starts_with(|c: char| c.is_ascii_digit())
+        && tag.contains('.')
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
+/// The tags of `repo` among `tags` that are versions other than `current`.
+fn old_versions<'a>(repo: &str, current: &str, tags: impl Iterator<Item = &'a str>) -> Vec<String> {
+    tags.filter_map(|t| t.strip_prefix(repo)?.strip_prefix(':'))
+        .filter(|tag| is_version(tag) && *tag != current)
+        .map(|tag| format!("{repo}:{tag}"))
+        .collect()
+}
+
 fn stale(current: &str, wanted: Option<&str>, base: &str, ids: Option<(&str, &str)>) -> bool {
     // Any tag of the base: the app pins the runner to its own version, so an update changes it.
     let built = repository(current) == repository(base) || current.starts_with(CLI_TAG_PREFIX);
@@ -254,7 +280,7 @@ impl DockerBackend {
     }
 
     /// Removes images from `build_image` other than `keep`; ones a sandbox still uses stay.
-    async fn sweep_cli_images(&self, keep: Option<&str>) -> Result<(), SandboxError> {
+    async fn sweep_cli_images(&self, keep: Option<&str>) -> Result<usize, SandboxError> {
         let own = format!("{CLI_TAG_PREFIX}{}-", self.config.owner);
         let filters = HashMap::from([("reference", vec![format!("{own}*")])]);
         let options = ListImagesOptionsBuilder::default()
@@ -265,15 +291,42 @@ impl DockerBackend {
             .iter()
             .flat_map(|i| &i.repo_tags)
             .filter(|t| t.starts_with(&own) && Some(t.as_str()) != keep);
-        for tag in stale {
-            // 409: a container still uses it; a later sweep removes it.
+        let stale: Vec<String> = stale.cloned().collect();
+        self.remove_unused(&stale).await
+    }
+
+    /// Removes the images `tags` without force: 409, a container still uses one, and a later
+    /// pass removes it. How many went.
+    async fn remove_unused(&self, tags: &[String]) -> Result<usize, SandboxError> {
+        let mut removed = 0;
+        for tag in tags {
             let removal = self
                 .docker()
                 .remove_image(tag, None::<RemoveImageOptions>, None)
                 .await;
-            unless_status(removal, &[404, 409])?;
+            if unless_status(removal, &[404, 409])?.is_some() {
+                removed += 1;
+            }
         }
-        Ok(())
+        Ok(removed)
+    }
+
+    /// Tags of the runner image's repository that are older versions of it; none for a
+    /// development image such as `ferrobot-runner:dev`.
+    async fn old_runner_images(&self) -> Result<Vec<String>, SandboxError> {
+        let Some((repo, current)) = split_image(&self.config.image) else {
+            return Ok(Vec::new());
+        };
+        if !is_version(current) {
+            return Ok(Vec::new());
+        }
+        let filters = HashMap::from([("reference", vec![repo.to_owned()])]);
+        let options = ListImagesOptionsBuilder::default()
+            .filters(&filters)
+            .build();
+        let images = self.docker().list_images(Some(options)).await?;
+        let tags = images.iter().flat_map(|i| &i.repo_tags).map(String::as_str);
+        Ok(old_versions(repo, current, tags))
     }
 
     /// Downloads the runner image as soon as the engine answers, so the first wake after an
@@ -1073,6 +1126,28 @@ impl SandboxBackend for DockerBackend {
         self.ensure_started(sandbox.id_for(KIND)?).await
     }
 
+    async fn collect_garbage(&self, keep: Option<&str>) -> Result<crate::Garbage, SandboxError> {
+        let old = self.old_runner_images().await?;
+        let mut images = self.remove_unused(&old).await?;
+        images += self.sweep_cli_images(keep).await?;
+        let filters = HashMap::from([
+            ("dangling", vec!["true".to_owned()]),
+            ("label", vec![SOURCE_LABEL.to_owned()]),
+        ]);
+        let options = PruneImagesOptionsBuilder::default()
+            .filters(&filters)
+            .build();
+        // Its list names every layer it deleted, not images: only its byte count is reported.
+        let pruned = self.docker().prune_images(Some(options)).await?;
+        Ok(crate::Garbage {
+            images,
+            bytes: pruned
+                .space_reclaimed
+                .and_then(|b| u64::try_from(b).ok())
+                .unwrap_or(0),
+        })
+    }
+
     fn isolates(&self) -> bool {
         true
     }
@@ -1271,6 +1346,42 @@ mod tests {
             tag,
             cli_tag("other", "sha256:ab12", &packages),
             "per daemon"
+        );
+    }
+
+    #[test]
+    fn only_older_versions_of_the_runner_image_are_garbage() {
+        assert_eq!(
+            split_image("ghcr.io/byquexo/ferrobot-runner:0.1.14"),
+            Some(("ghcr.io/byquexo/ferrobot-runner", "0.1.14"))
+        );
+        assert_eq!(
+            split_image("localhost:5000/runner:0.2.0"),
+            Some(("localhost:5000/runner", "0.2.0"))
+        );
+        assert_eq!(
+            split_image("localhost:5000/runner"),
+            None,
+            "a port is no tag"
+        );
+        assert!(is_version("0.1.9") && is_version("1.2.0-rc.1"));
+        assert!(!is_version("dev") && !is_version("clis-1-ab") && !is_version("latest"));
+        let repo = "ghcr.io/byquexo/ferrobot-runner";
+        let tags = [
+            "ghcr.io/byquexo/ferrobot-runner:0.1.14",
+            "ghcr.io/byquexo/ferrobot-runner:0.1.13",
+            "ghcr.io/byquexo/ferrobot-runner:0.1.9",
+            "ghcr.io/byquexo/ferrobot-runner:dev",
+            "ghcr.io/byquexo/ferrobot-runner-other:0.1.1",
+            "ferrobot-runner:clis-1-ab",
+            "ferrobot-snapshot:0.1.1",
+        ];
+        assert_eq!(
+            old_versions(repo, "0.1.14", tags.into_iter()),
+            [
+                "ghcr.io/byquexo/ferrobot-runner:0.1.13",
+                "ghcr.io/byquexo/ferrobot-runner:0.1.9"
+            ]
         );
     }
 

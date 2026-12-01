@@ -283,6 +283,7 @@ async fn main() -> Result<()> {
         Duration::from_secs(3),
     ));
     tokio::spawn(supervisor::run(state.clone()));
+    tokio::spawn(ferrobot_daemon::cleanup::run(state.clone()));
 
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {

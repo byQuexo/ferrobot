@@ -118,6 +118,9 @@ pub enum Approval {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token_env: Option<String>,
         auth: ConnectorAuth,
+        /// For `oauth`: the scopes asked for at sign-in; empty: everything the server offers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scopes: Vec<String>,
         /// The agent that asked: it gets the connector and a message with the outcome.
         requester: AgentId,
     },
@@ -209,6 +212,10 @@ pub struct QuestionEvent {
     /// The turn that raised the card (its trace shows the wait); `null` outside a turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    /// The card asks the operator to do something on the agent's desktop (`hand_over`): the app
+    /// shows its live screen, which they can use. Never answered from Discord.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screen: bool,
 }
 
 impl QuestionEvent {
@@ -238,6 +245,7 @@ impl QuestionEvent {
             },
             approval: Some(approval),
             turn_id: None,
+            screen: false,
         }
     }
 
@@ -619,6 +627,7 @@ mod tests {
                 command: None,
                 token_env: None,
                 auth: ConnectorAuth::Token,
+                scopes: Vec::new(),
                 requester: AgentId::new(),
             },
         );

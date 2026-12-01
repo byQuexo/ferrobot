@@ -62,6 +62,11 @@ connector. Changes apply from the agent's next turn.
   card with the name and URL; approve it and the connector is added and given
   to the agent. No card asks for a key: put a token in **Vault** yourself. The
   agent never sees it.
+- For an OAuth connector the agent first asks you what access to give, and
+  names the scopes it needs. The card shows them as **Access**, or "everything
+  the server offers" when it named none, and the sign-in asks for exactly
+  those. Change them later with the gear button (**Sign-in and scopes**);
+  that signs the connector out, so the next sign-in asks for the new ones.
 - An agent that creates another agent can give it at most its own
   connectors. See [[Tools and permissions|Tools-and-Permissions]].
 - **Only some of its tools:** the list button on a connector in
@@ -102,7 +107,8 @@ ferrobot its details:
 - **OAuth client ID**: from the provider.
 - **Issuer**: the provider's sign-in server. Sign-ins through any other server
   are refused.
-- **Scopes**: optional, space separated.
+- **Scopes**: optional, space separated: what the sign-in asks for. Empty asks
+  for everything the server offers. This works without an own app too.
 - **Redirect URI**: add `http://127.0.0.1:7878/v1/oauth/callback` at the
   provider. The form shows the exact value for your daemon.
 - **Client secret**: goes in **Vault**, never in the form.

@@ -614,6 +614,12 @@ the code and this file together.
   RUSTSEC-2026-0594 (`cookie` 0.18.2 via `tauri`, private-cookie nonces can
   repeat across `fork`) is ignored in `.cargo/audit.toml` until 0.18.3 passes
   the 7-day publish age (2026-11-30), Tim's call.
+  `cookie` 0.18.3 was taken on 2026-12-01 and the ignore dropped. The same day,
+  GHSA-ghv9-86vm-4v8m (`cross-spawn` < 7.1.0, command injection on Windows when
+  spawning batch files; in the runner through the MCP SDK and in the app's dev
+  tools) failed `npm audit`; `cross-spawn` 7.1.2 was taken two days before the
+  7-day publish age as a one-off exception (Tim's call) so 0.1.15 could ship
+  with a green audit. The runner runs on Linux, so it was not exposed.
 
 - **The desktop app bundles the daemon** as a Tauri sidecar
   (`tauri.release.conf.json` adds it, so dev builds need no binary). The shell
@@ -1865,3 +1871,49 @@ A review of the release before it shipped changed these decisions:
   Not fixable from ferrobot; the group note spells out the call, and `react` answers a line's
   number passed as `message_id` with "use line_id". Agents find old lines' numbers with
   `read_group` (Team group), since lines they read before the update came without numbers.
+
+## Cleaning up runner images (2026-12-01)
+
+- Tim's engine held five older runner versions (each about 2 GB, partly shared layers) and
+  replaced CLI images; nothing removed them. The daemon now does, 10 minutes after start and
+  daily, through `SandboxBackend::collect_garbage` (a no-op on other backends).
+- Only images it can prove are ferrobot's and unused: version tags of the configured runner
+  image's repository other than the current one (none for a development tag such as `dev`), this
+  daemon's own `clis-<owner>-` images other than the stored current one (skipped while one builds,
+  and when the CLI settings cannot be read), and untagged images with the runner's source label.
+  Removal is never forced, so an image a container still uses stays until its agent is recreated.
+- Not containers or volumes: other daemons (development, tests) share the engine and containers
+  carry no daemon label, and a home volume of a deleted agent may be kept on purpose
+  (`keep_data`). Not the build cache: it is shared with other projects on the engine.
+- Snapshot and archive images are referenced by tag, so an untagged image is never one the
+  database points at.
+
+## Handing the screen to the operator (2026-12-01)
+
+- Tim wants an agent that hits a sign-in on its desktop to ask him to do it there. `hand_over`
+  (Desktop group) posts a card with a `screen` flag in the agent's own chat: the app shows the
+  live view and **Use it myself** (control mode); **Done** / **Not now** reach the agent as an
+  ordinary card answer. It does not wait like an approval: a sign-in can take longer than a tool
+  call may block, and an answer as a message is how `ask_user` works already.
+- The desktop's note while in control said never to type passwords there; signing in there is
+  now the point, so it says to sign in only to accounts that agent may use, since its tools see
+  the screen and the session stays in its computer. The Desktop group stays opt-in and never
+  meets a CLI account.
+- Discord never answers these cards: the screen is only in the app.
+- Wording is ferrobot's own; the reference screenshot was for the idea only.
+
+## Cards where the operator talks, old cards closed, scopes from agents (2026-12-01)
+
+- Tim talked to an agent made by ferro and asked it to make another; that agent's cards and its
+  new agent's questions went to ferro's chat, because cards of a chain always went to its top. Now
+  the nearest agent up the chain the operator has written to (its own chat, not a call or group)
+  gets them, the agent itself first; with nobody written to, the top as before. `ask_user` from
+  an agent the operator writes to is its own card instead of a message to its creator.
+- Tim saw "5 questions for you" with 2 cards in sight: three `ask_user` cards from a week before
+  were still open (cards never expired). A card unanswered for 3 days closes as timed out in the
+  supervisor's pass (Tim chose this over jumping to old cards); the agent is not told. Waiting
+  approval cards already time out after 5 minutes.
+- A connector's sign-in asked for every scope the server lists (rmcp's choice without scopes), so
+  PostHog's consent page offered no read-only access. `add_connector` takes `scopes` (the agent
+  asks the operator what access to give), shown on the card and stored as the connector's scopes
+  without an own app; changing scopes signs it out, since a sign-in carries the scopes it asked for.

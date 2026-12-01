@@ -375,6 +375,24 @@ describe("buildTimeline", () => {
     );
   });
 
+  it("marks a card that asks the operator to act on the agent's screen", () => {
+    const card = { questions: [] };
+    const items = buildTimeline(
+      ME,
+      [],
+      [
+        ev(1, "question", { version: 1, card, screen: true }, "2026-01-01T10:00:01Z"),
+        ev(2, "question", { version: 1, card }, "2026-01-01T10:00:02Z"),
+      ],
+      new Map(),
+      names,
+    );
+    assert.deepEqual(
+      items.map((i) => (i.type === "question" ? i.screen : null)),
+      [true, false],
+    );
+  });
+
   it("shows a line instead of the note that resumes work a call cut off", () => {
     const items = buildTimeline(
       ME,

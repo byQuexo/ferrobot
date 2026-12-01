@@ -858,6 +858,8 @@ textarea { resize: vertical; min-height: 40px; line-height: 1.5; }
 button.screen-thumb { cursor: zoom-in; transition: border-color 0.15s, box-shadow 0.15s; }
 button.screen-thumb:hover { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 button.screen-thumb .screen-canvas { pointer-events: none; }
+.qcard-screen { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 4px 0 8px; }
+.screen-thumb.wide { width: 100%; height: auto; aspect-ratio: 16 / 10; }
 .screen-thumb.idle { opacity: 0.6; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 8px; }
 .thumb-note { font-size: 11px; line-height: 1.25; text-align: center; }
 button.screen-thumb.idle { cursor: pointer; }

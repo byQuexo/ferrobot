@@ -17,6 +17,8 @@ COPY runner/package.json runner/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
 FROM node:24-bookworm-slim
+# The daemon removes untagged images with this label (and only those) when it cleans up.
+LABEL org.opencontainers.image.source=https://github.com/byQuexo/ferrobot
 # A few everyday tools so the agent's computer is actually usable, Chromium for
 # `ferrobot-pdf` (HTML to PDF), and iptables, which only the daemon's network helper
 # runs (as root with NET_ADMIN; the computer itself has neither).

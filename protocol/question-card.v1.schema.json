@@ -101,6 +101,13 @@
               "$ref": "#/$defs/AgentId",
               "description": "The agent that asked: it gets the connector and a message with the outcome."
             },
+            "scopes": {
+              "description": "For `oauth`: the scopes asked for at sign-in; empty: everything the server offers.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "token_env": {
               "type": [
                 "string",
@@ -706,6 +713,10 @@
         },
         "card": {
           "$ref": "#/$defs/QuestionCard"
+        },
+        "screen": {
+          "description": "The card asks the operator to do something on the agent's desktop (`hand_over`): the app\nshows its live screen, which they can use. Never answered from Discord.",
+          "type": "boolean"
         },
         "turn_id": {
           "description": "The turn that raised the card (its trace shows the wait); `null` outside a turn.",

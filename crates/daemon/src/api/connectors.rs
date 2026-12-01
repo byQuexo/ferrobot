@@ -357,6 +357,24 @@ fn shown_as_is(connector: &Connector) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// How the connector on a card is signed in to, and what access it asks for.
+fn sign_in_note(auth: ConnectorAuth, (host, who): (&str, &str), scopes: &[String]) -> String {
+    match auth {
+        ConnectorAuth::Token => format!(
+            "\nAfter adding it, put its token in Settings → Vault; it goes only to {host} and \
+             {who} never sees it."
+        ),
+        ConnectorAuth::Oauth if scopes.is_empty() => "\nSign in under Settings → Connectors \
+            after adding it.\nAccess: everything the server offers."
+            .to_owned(),
+        ConnectorAuth::Oauth => format!(
+            "\nSign in under Settings → Connectors after adding it.\nAccess: {}",
+            scopes.join(" ")
+        ),
+        ConnectorAuth::None => String::new(),
+    }
+}
+
 /// Shows the operator a card to add the connector an agent asked for, in the chat they use for
 /// it. Nothing exists until they approve; Auto mode does not skip it. No card asks for a key: a
 /// token goes in under Settings → Vault.
@@ -390,6 +408,10 @@ pub(crate) async fn request_card(
     }
     if !request.reason.is_empty() {
         printable(&request.reason, "reason", 300)?;
+    }
+    let scopes = clean_scopes(&request.scopes)?;
+    if !scopes.is_empty() && request.auth != ConnectorAuth::Oauth {
+        return Err(ApiError::BadRequest("scopes are for auth oauth".into()));
     }
     let who = state.store.get_agent(requester).await?.name;
     let Connector {
@@ -425,19 +447,7 @@ pub(crate) async fn request_card(
             "\nIts token goes in as the environment variable {env}."
         );
     }
-    match request.auth {
-        ConnectorAuth::Token => {
-            let _ = write!(
-                prompt,
-                "\nAfter adding it, put its token in Settings → Vault; it goes only to {host} and \
-                 {who} never sees it."
-            );
-        }
-        ConnectorAuth::Oauth => {
-            prompt.push_str("\nSign in under Settings → Connectors after adding it.");
-        }
-        ConnectorAuth::None => {}
-    }
+    prompt.push_str(&sign_in_note(request.auth, (&host, who.as_str()), &scopes));
     if !request.reason.is_empty() {
         let _ = write!(prompt, "\nWhy: {}", request.reason);
     }
@@ -450,6 +460,7 @@ pub(crate) async fn request_card(
             command,
             token_env,
             auth: request.auth,
+            scopes,
             requester,
         },
     )
@@ -474,6 +485,7 @@ pub(crate) async fn answer_card(
         command,
         token_env,
         auth,
+        scopes,
         requester,
     } = approval
     else {
@@ -492,7 +504,11 @@ pub(crate) async fn answer_card(
             created_at: time::OffsetDateTime::now_utc(),
         };
         connector.validate().map_err(ApiError::BadRequest)?;
-        let connector = add(state, connector, token, &oauth::ClientConfig::default()).await?;
+        let client = oauth::ClientConfig {
+            scopes: scopes.clone(),
+            ..oauth::ClientConfig::default()
+        };
+        let connector = add(state, connector, token, &client).await?;
         check_soon(state, connector.clone());
         if state.store.get_agent(*requester).await.is_ok() {
             let mut ids: Vec<Uuid> = state
@@ -644,8 +660,9 @@ pub(crate) async fn update_connector(
     if client != old_client {
         oauth::set_client_config(&state, id, &client).await?;
     }
-    // OAuth tokens belong to the old server or OAuth app, and so do the confirmations allowed.
-    if moved {
+    // OAuth tokens belong to the old server or OAuth app, and so do the confirmations allowed;
+    // a sign-in also carries the scopes it asked for.
+    if moved || client.scopes != old_client.scopes {
         oauth::forget_tokens(&state, id).await?;
     }
     if let Some(tools) = req.always_allowed.or_else(|| moved.then(Vec::new)) {

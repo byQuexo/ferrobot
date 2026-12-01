@@ -884,7 +884,13 @@ function Item(props: {
       return <ToolCard item={item} />;
     case "question":
       return (
-        <QuestionCardView agent={agent} id={item.id} card={item.card} answered={item.answered} />
+        <QuestionCardView
+          agent={agent}
+          id={item.id}
+          card={item.card}
+          answered={item.answered}
+          screen={item.screen}
+        />
       );
     case "error":
       return (

@@ -419,6 +419,11 @@ pub struct AddConnectorArgs {
     /// `token`: the operator puts a token in Settings → Vault after adding it. `oauth`: they sign
     /// in under Settings. `none`: no sign-in.
     pub auth: ConnectorAuth,
+    /// For `oauth`: the scopes to ask for at sign-in, only the access you need (for read-only
+    /// work, only the read scopes), from the server's documentation. Ask your operator first
+    /// what access they want to give. Omitted: everything the server offers.
+    #[serde(default)]
+    pub scopes: Vec<String>,
     /// One line on what you need it for, shown on the card.
     #[serde(default)]
     pub reason: String,
@@ -786,6 +791,13 @@ pub struct MemoryItem {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Memories {
     pub memories: Vec<MemoryItem>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct HandOverArgs {
+    /// What your operator should do on your screen and why, in their language, e.g. "Sign in to
+    /// example.com so I can read your orders, then tell me you're done." 1-1000 characters.
+    pub what: String,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1232,8 +1244,10 @@ impl FerrobotTools {
         card.normalize().map_err(invalid)?;
         let store = &self.state.store;
         let creator = store.get_agent(me).await.map_err(store_err)?.created_by;
-        // The operator talks to the creator; it decides what reaches them.
-        if let Some(creator) = creator
+        // Unless the operator talks to this agent itself, they talk to its creator, which decides
+        // what reaches them.
+        let talked_to = store.talked_to(me).await.map_err(store_err)?;
+        if let Some(creator) = creator.filter(|_| !talked_to)
             && store.get_agent(creator).await.is_ok()
         {
             let msg = self
@@ -1251,6 +1265,7 @@ impl FerrobotTools {
             card,
             approval: None,
             turn_id: self.state.notifier.current_turn(me),
+            screen: false,
         })
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         let event = self
@@ -1626,7 +1641,8 @@ impl FerrobotTools {
         server (`url`) or a local one started on their computer (`command`, e.g. an `npx` \
         server). They see a card with its name and URL or exact command; a local server always \
         needs their approval. For `token` they put the token in Settings themselves: you never \
-        see it, so never ask for keys, passwords or tokens in chat or with ask_user. Does not \
+        see it, so never ask for keys, passwords or tokens in chat or with ask_user. For `oauth`, \
+        ask them what access to give and name only those `scopes`. Does not \
         wait: a message tells you when it was added or declined; its tools (`<name>__<tool>`) \
         work from your next turn after that, or once the token is in. Finish your turn after \
         asking."
@@ -1643,6 +1659,7 @@ impl FerrobotTools {
             command: args.command,
             token_env: args.token_env.map(|e| e.trim().to_owned()),
             auth: args.auth,
+            scopes: args.scopes,
             reason: args.reason.trim().to_owned(),
         };
         let question_id = self
@@ -2044,11 +2061,40 @@ impl FerrobotTools {
     }
 
     #[tool(
+        description = "Ask your operator to do something on your desktop themselves, such as \
+        signing in to a website, a check only a person may pass, or confirming a payment. They \
+        see your live screen on a card in your chat and can use it; their answer (done, or not \
+        now) comes back as a message. Get the page ready first, then finish your turn and leave \
+        the desktop alone until they answer. Never ask for passwords or codes in chat: they type \
+        them on the screen."
+    )]
+    async fn hand_over(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<HandOverArgs>,
+    ) -> ToolResult<AskUserResult> {
+        let me = caller(&parts)?.0.id;
+        let question_id = self
+            .state
+            .notifier
+            .hand_over(me, args.what)
+            .await
+            .map_err(invalid)?;
+        Ok(Json(AskUserResult {
+            question_id,
+            note: "Shown to your operator with your screen. Their answer arrives later as a \
+                   message; finish your turn now."
+                .into(),
+        }))
+    }
+
+    #[tool(
         description = "Use your desktop: a screen with a browser, a terminal and a file manager \
         in your computer. Take a screenshot first and act at the pixel positions you see in it: \
         click, double_click, right_click, move, scroll, type text or press keys. Take another \
         screenshot to check what happened. If your operator is using the desktop, wait and try \
-        again later."
+        again later. When a page needs a sign-in or anything only your operator may do, get it \
+        ready and call hand_over."
     )]
     async fn desktop(
         &self,
@@ -2216,7 +2262,7 @@ pub(crate) fn group_of(tool: &str) -> Option<ToolGroup> {
         "create_routine" | "list_routines" | "update_routine" | "delete_routine" => {
             ToolGroup::Routines
         }
-        "desktop" => ToolGroup::Desktop,
+        "desktop" | "hand_over" => ToolGroup::Desktop,
         _ => return None,
     })
 }

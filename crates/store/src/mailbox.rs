@@ -145,6 +145,19 @@ impl Store {
         .await
     }
 
+    /// Whether the operator ever wrote to the agent in its own chat (not in a call or group).
+    pub async fn talked_to(&self, agent: AgentId) -> Result<bool, StoreError> {
+        self.with(move |c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM messages
+                 WHERE recipient = ?1 AND sender = 'user' AND room_id IS NULL)",
+                [agent.to_string()],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+    }
+
     /// True if the agent has pending or in-flight messages.
     pub async fn has_queued_messages(&self, agent: AgentId) -> Result<bool, StoreError> {
         self.queued(agent, false).await
