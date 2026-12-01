@@ -447,7 +447,7 @@ daemon, `docker ps -a` must be empty of ferrobot containers.
   speech, live transcription; 2026-11-21); OpenRouter voice only against a
   fake upstream.
 - Claude Code (your own login) ran live on macOS (2026-11-23, CLI 2.1.330,
-  claude.ai login, Docker sandbox); Windows never.
+  claude.ai login, Docker sandbox) and on Windows (Tim, by 2026-12-01).
 - The app updater never ran against a real release (v0.1.0 shipped without
   update files), and its Windows install path is untested.
 - Claude Code hooks, plugins and Subagents (2026-11-24) ran only as direct
