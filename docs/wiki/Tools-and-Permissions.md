@@ -181,6 +181,12 @@ driver) and every connector tool it calls, before it happens:
   deleting remote branches, deleting anything with `gh` and publishing a
   package (`npm`/`cargo`/`pnpm`/`yarn`/`twine`/`gem publish`) or a release.
   The card says "a very risky step".
+- **On the desktop**, clicks and typing are not read by the classifier. An
+  agent marks the click, key or typing that posts, sends, publishes or pays
+  (a post, a comment, a message to someone, an order) with what goes out and
+  where; that step always waits for a card with its live screen, Auto mode or
+  not, answered only in the app. This depends on the agent marking the step,
+  which its tool requires.
 - **Dangerous** steps are always refused, Auto mode or not: deleting `/` or
   the home folder, formatting a disk, writing to a raw device, piping a
   download into a shell, a fork bomb.

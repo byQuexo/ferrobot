@@ -98,6 +98,9 @@ stops.
   and the agent hears back. Sign in there only to accounts that agent may use:
   its tools can see the screen, and the session stays in its computer. These
   cards are never answered from Discord.
+- **Before it posts.** The click, key or typing that posts, sends, publishes
+  or pays waits for your OK on a card that shows the agent's screen and says
+  what goes out and where, even in Auto mode. Decline it and nothing is sent.
 - The view travels through the daemon; nothing in the computer listens on a
   port.
 - An agent with a CLI account cannot have the Desktop tool, and the other way

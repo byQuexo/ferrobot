@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A card before an agent posts from its desktop.** Clicks and typing on an agent's desktop skipped the checks shell commands get, so an agent signed in somewhere could post without asking. The `desktop` tool now takes `public` (what goes out and where), required on the click, key or typing that posts, sends, publishes or pays; that step waits for a card with the agent's live screen and runs only with your OK, even in Auto mode, and never from Discord. Clicks are not classified, so this relies on the agent marking the step.
+
 ## [0.1.15] - 2026-12-01
 
 ### Added

@@ -372,7 +372,9 @@ daemon, `docker ps -a` must be empty of ferrobot containers.
   skip `tool_check`. For the same reason a Codex agent (its own shell skips the gate) never has a
   CLI account (`desktop::check_provider` on provider changes, `check_account_agents` in `put_cli`).
   The screen route stays inside the `/v1` auth layer, and nothing in a sandbox listens on a port
-  for it.
+  for it. A desktop step the agent marks `public` (it posts, sends, publishes or pays) waits for a
+  critical `tool_call` card with the screen (`desktop::confirm_public`): never Auto mode, Discord
+  or a task's agent. Clicks are not classified, so this rests on the agent marking the step.
 - **Computers are kept off this computer by default.** Unless the operator turns on `host_access`,
   no runner gets its welcome before its computer's rules are set (`runner_ws::admit`; refused if
   they cannot be), so no turn reaches this computer's services, the private networks or other

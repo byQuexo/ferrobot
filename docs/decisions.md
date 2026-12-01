@@ -1917,3 +1917,15 @@ A review of the release before it shipped changed these decisions:
   PostHog's consent page offered no read-only access. `add_connector` takes `scopes` (the agent
   asks the operator what access to give), shown on the card and stored as the connector's scopes
   without an own app; changing scopes signs it out, since a sign-in carries the scopes it asked for.
+
+## A card before posting from the desktop (2026-12-01)
+
+- After Tim signed an agent in to a site through `hand_over`, nothing stopped it from posting:
+  desktop clicks, typing and keys go straight to xdotool, past `tool_check`, which reads only
+  shell command lines and connector calls. A click carries no meaning the daemon could check, so
+  the agent marks the step: `public` on the `desktop` tool, what goes out and where, required for
+  the click, key or typing that posts, sends, publishes or pays.
+- Such a step waits for a `tool_call` card marked critical (publishing is on that list already):
+  Auto mode does not skip it, Discord and a task's agent cannot answer it, and it carries
+  `screen`, so the operator sees the composed post live. Declined or unanswered, the step does
+  not run. Best effort, like the classifier: an agent that does not mark the step is not caught.
