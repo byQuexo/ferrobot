@@ -97,6 +97,14 @@ export const CATALOG: CatalogEntry[] = [
     kind: "data",
   },
   {
+    name: "posthog",
+    title: "PostHog",
+    url: "https://mcp.posthog.com/mcp",
+    about: "Product analytics: insights, dashboards, feature flags, experiments and errors.",
+    auth: "oauth",
+    kind: "data",
+  },
+  {
     name: "cloudflare",
     title: "Cloudflare",
     url: "https://mcp.cloudflare.com/mcp",
