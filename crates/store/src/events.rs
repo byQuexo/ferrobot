@@ -116,6 +116,37 @@ impl Store {
         .await
     }
 
+    /// Cards still unanswered that were raised before `before`: (chat, card id).
+    pub async fn open_questions_before(
+        &self,
+        before: OffsetDateTime,
+    ) -> Result<Vec<(AgentId, i64)>, StoreError> {
+        self.with(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT q.agent_id, q.id, q.created_at FROM events q WHERE q.kind = 'question'
+                 AND NOT EXISTS (SELECT 1 FROM events a WHERE a.agent_id = q.agent_id
+                     AND a.kind = 'question_answered'
+                     AND json_extract(a.payload, '$.question') = q.id)",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (agent, id, at) = row?;
+                if parse_ts(&at)? < before {
+                    out.push((agent.parse()?, id));
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     /// Whether a `question_answered` event exists for question event `question`.
     pub async fn question_answered(
         &self,

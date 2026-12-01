@@ -67,7 +67,9 @@ export function QuestionCardView(props: {
         {card.title ?? (total === 1 ? "A question for you" : "A few questions for you")}
       </span>
       <span class="spacer" />
-      {answered ? (
+      {answered?.timed_out ? (
+        <span class="qcard-done">No answer</span>
+      ) : answered ? (
         <span class="qcard-done">
           <Check size={16} /> Answered
           {answered.answered_by && ` by @${agents.get(answered.answered_by)?.name ?? "an agent"}`}

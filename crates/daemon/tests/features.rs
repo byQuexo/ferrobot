@@ -7293,6 +7293,108 @@ async fn agents_create_routines_with_approval_or_in_auto_mode() {
 }
 
 #[tokio::test]
+async fn cards_go_to_the_nearest_agent_the_operator_talks_to_and_old_ones_close() {
+    use ferrobot_mcp::{RoutineRequest, RoutineRequestOutcome};
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ann = create_id(&d, json!({"name": "ann"})).await;
+    let made = |name: &'static str, by: String| {
+        let d = &d;
+        async move {
+            ferrobot_daemon::agents::create(&d.state, agent_spec(name), Some(by.parse().unwrap()))
+                .await
+                .unwrap()
+                .id
+        }
+    };
+    let cap = made("cap", ann.clone()).await;
+    let vis = made("vis", cap.to_string()).await;
+    let routine = |agent: AgentId, name: &str| {
+        let request = RoutineRequest {
+            name: name.into(),
+            schedule: "@daily".into(),
+            prompt: "Check the board".into(),
+            replaces: None,
+        };
+        let d = &d;
+        async move {
+            match d.state.request_routine(agent, request).await.unwrap() {
+                RoutineRequestOutcome::Pending { question_id } => question_id,
+                other => panic!("expected a card, got {other:?}"),
+            }
+        }
+    };
+    let in_chat = |chat: String, qid: i64| {
+        let d = &d;
+        async move { events(d, &chat).await.iter().any(|e| e["id"] == qid) }
+    };
+
+    // Nobody but ann is talked to: every card of the chain shows in ann's chat.
+    let qid = routine(vis, "first").await;
+    assert!(in_chat(ann.clone(), qid).await);
+
+    // Once the operator writes to cap, cap's and vis's cards show in cap's chat.
+    let path = format!("/v1/agents/{cap}/messages");
+    assert_eq!(
+        http(&d.ui, "POST", &path, Some(json!({"body": "make vis"})))
+            .await
+            .0,
+        202
+    );
+    let qid = routine(vis, "second").await;
+    assert!(
+        in_chat(cap.to_string(), qid).await,
+        "vis's card in cap's chat"
+    );
+    let qid = routine(cap, "third").await;
+    assert!(
+        in_chat(cap.to_string(), qid).await,
+        "cap's own card in its chat"
+    );
+
+    // cap asks on its own card; vis still asks through cap.
+    let card = json!({"questions": [{"prompt": "Which board?", "kind": "text"}]});
+    let asked = call(
+        &mcp_as(&d, backend.token("cap")).await,
+        "ask_user",
+        card.clone(),
+    )
+    .await;
+    let qid = asked["question_id"].as_i64().unwrap();
+    assert!(in_chat(cap.to_string(), qid).await, "{asked}");
+    let relayed = call(&mcp_as(&d, backend.token("vis")).await, "ask_user", card).await;
+    assert!(
+        relayed["note"]
+            .as_str()
+            .unwrap()
+            .contains("teammate that created you"),
+        "{relayed}"
+    );
+
+    // Cards left unanswered long enough close and stop counting as waiting.
+    let waiting = |id: String| {
+        let d = &d;
+        async move {
+            http(&d.ui, "GET", &format!("/v1/agents/{id}"), None)
+                .await
+                .1["waiting"]
+                .clone()
+        }
+    };
+    assert_eq!(waiting(cap.to_string()).await, 3);
+    let later = time::OffsetDateTime::now_utc() + Duration::from_secs(60);
+    ferrobot_daemon::agents::expire_cards_before(&d.state, later).await;
+    assert_eq!(waiting(cap.to_string()).await, 0);
+    assert_eq!(waiting(ann.clone()).await, 0);
+    let closed = events(&d, &cap.to_string())
+        .await
+        .into_iter()
+        .filter(|e| e["kind"] == "question_answered" && e["payload"]["timed_out"] == true)
+        .count();
+    assert_eq!(closed, 3);
+}
+
+#[tokio::test]
 async fn agents_list_change_and_delete_their_own_routines() {
     let backend = Arc::new(StatefulBackend::default());
     let d = start(backend.clone(), None, "127.0.0.1:0").await;

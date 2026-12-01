@@ -1239,8 +1239,10 @@ impl FerrobotTools {
         card.normalize().map_err(invalid)?;
         let store = &self.state.store;
         let creator = store.get_agent(me).await.map_err(store_err)?.created_by;
-        // The operator talks to the creator; it decides what reaches them.
-        if let Some(creator) = creator
+        // Unless the operator talks to this agent itself, they talk to its creator, which decides
+        // what reaches them.
+        let talked_to = store.talked_to(me).await.map_err(store_err)?;
+        if let Some(creator) = creator.filter(|_| !talked_to)
             && store.get_agent(creator).await.is_ok()
         {
             let msg = self

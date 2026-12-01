@@ -26,6 +26,7 @@ pub async fn run(state: AppState) {
 
 /// One supervision pass over all agents (public for tests).
 pub async fn check_all(state: &AppState) {
+    crate::agents::expire_cards(state).await;
     let agents = match state.store.list_agents().await {
         Ok(agents) => agents,
         Err(e) => {
