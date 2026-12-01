@@ -23,12 +23,16 @@ jobs:
     outputs:
       id: ${{ steps.create.outputs.id }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The notes are the Roadmap's one-line summary and the version's CHANGELOG section; a tag
+      # without a section fails here, before anything is built.
       - id: create
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          python3 scripts/release-notes.py "$GITHUB_REF_NAME" > notes.md
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$GITHUB_REF_NAME" \
-            -f name="$GITHUB_REF_NAME" -f body="See CHANGELOG.md." -F draft=true --jq .id)
+            -f name="$GITHUB_REF_NAME" -F body=@notes.md -F draft=true --jq .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   runner-image:
