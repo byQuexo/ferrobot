@@ -614,6 +614,12 @@ the code and this file together.
   RUSTSEC-2026-0594 (`cookie` 0.18.2 via `tauri`, private-cookie nonces can
   repeat across `fork`) is ignored in `.cargo/audit.toml` until 0.18.3 passes
   the 7-day publish age (2026-11-30), Tim's call.
+  `cookie` 0.18.3 was taken on 2026-12-01 and the ignore dropped. The same day,
+  GHSA-ghv9-86vm-4v8m (`cross-spawn` < 7.1.0, command injection on Windows when
+  spawning batch files; in the runner through the MCP SDK and in the app's dev
+  tools) failed `npm audit`; `cross-spawn` 7.1.2 was taken two days before the
+  7-day publish age as a one-off exception (Tim's call) so 0.1.15 could ship
+  with a green audit. The runner runs on Linux, so it was not exposed.
 
 - **The desktop app bundles the daemon** as a Tauri sidecar
   (`tauri.release.conf.json` adds it, so dev builds need no binary). The shell

@@ -1,3 +1,2 @@
 [advisories]
-# cookie 0.18.3 (via tauri) fixes 0594 but is under the 7-day publish age; bump the Tauri lockfile and drop it on 2026-11-30.
-ignore = ["RUSTSEC-2026-0594"]
+ignore = []
