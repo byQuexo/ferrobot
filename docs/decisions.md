@@ -1895,3 +1895,19 @@ A review of the release before it shipped changed these decisions:
   meets a CLI account.
 - Discord never answers these cards: the screen is only in the app.
 - Wording is ferrobot's own; the reference screenshot was for the idea only.
+
+## Cards where the operator talks, old cards closed, scopes from agents (2026-12-01)
+
+- Tim talked to an agent made by ferro and asked it to make another; that agent's cards and its
+  new agent's questions went to ferro's chat, because cards of a chain always went to its top. Now
+  the nearest agent up the chain the operator has written to (its own chat, not a call or group)
+  gets them, the agent itself first; with nobody written to, the top as before. `ask_user` from
+  an agent the operator writes to is its own card instead of a message to its creator.
+- Tim saw "5 questions for you" with 2 cards in sight: three `ask_user` cards from a week before
+  were still open (cards never expired). A card unanswered for 3 days closes as timed out in the
+  supervisor's pass (Tim chose this over jumping to old cards); the agent is not told. Waiting
+  approval cards already time out after 5 minutes.
+- A connector's sign-in asked for every scope the server lists (rmcp's choice without scopes), so
+  PostHog's consent page offered no read-only access. `add_connector` takes `scopes` (the agent
+  asks the operator what access to give), shown on the card and stored as the connector's scopes
+  without an own app; changing scopes signs it out, since a sign-in carries the scopes it asked for.

@@ -150,8 +150,11 @@ Without Auto mode, these requests show you a card first:
   your answer, like a new agent does.
 
 A card appears in the chat of the agent you talk to: for an agent made by
-another agent, that is the chat of the agent at the top of the chain. A card
-can be answered once.
+another agent, the nearest agent up its chain that you have written to (the
+agent itself first), else the agent at the top of the chain. Its questions
+reach you the same way: an agent you have never written to asks the agent that
+made it, which passes the question on. A card can be answered once; one left
+unanswered for 3 days closes with **No answer** and stops counting as waiting.
 
 ## Risky steps
 
