@@ -7,6 +7,7 @@ pub mod api;
 pub mod auth;
 pub mod call;
 pub mod claude_code;
+pub mod cleanup;
 pub mod clis;
 pub mod codex;
 pub mod connectors;

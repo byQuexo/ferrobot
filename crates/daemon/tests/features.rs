@@ -104,6 +104,13 @@ impl SandboxBackend for StatefulBackend {
         self.log(format!("build {}", set.join(" ")));
         Ok((!set.is_empty()).then(|| format!("fake:clis-{}", set.join("-"))))
     }
+    async fn collect_garbage(
+        &self,
+        keep: Option<&str>,
+    ) -> Result<ferrobot_sandbox::Garbage, SandboxError> {
+        self.log(format!("collect_garbage keep={keep:?}"));
+        Ok(ferrobot_sandbox::Garbage::default())
+    }
     async fn is_stale(&self, h: &SandboxHandle, image: Option<&str>) -> Result<bool, SandboxError> {
         let images = self.images.lock().unwrap();
         Ok(images.get(&h.id).is_some_and(|i| i.as_deref() != image))
@@ -792,6 +799,13 @@ async fn cli_image_reaches_new_and_woken_sandboxes() {
     .await;
     assert_eq!(status, 204);
 
+    let cleanups = || {
+        backend
+            .calls()
+            .into_iter()
+            .filter(|c| c.starts_with("collect_garbage"))
+            .collect::<Vec<_>>()
+    };
     let gate = backend.build_gate.lock().await;
     let (status, v) = put(json!(["tree", "jq", "jq"])).await;
     assert_eq!(status, 200, "{v}");
@@ -801,12 +815,24 @@ async fn cli_image_reaches_new_and_woken_sandboxes() {
     );
     let (status, _) = put(json!(["jq"])).await;
     assert_eq!(status, 409, "one build at a time");
+    ferrobot_daemon::cleanup::collect(&d.state).await;
+    assert_eq!(
+        cleanups(),
+        Vec::<String>::new(),
+        "not while an image builds"
+    );
     drop(gate);
     eventually("the image build", Duration::from_secs(5), || async {
         let (_, v) = http(&d.ui, "GET", "/v1/clis", None).await;
         (v["status"] == "ready").then_some(())
     })
     .await;
+    ferrobot_daemon::cleanup::collect(&d.state).await;
+    assert_eq!(
+        cleanups(),
+        ["collect_garbage keep=Some(\"fake:clis-jq-tree\")"],
+        "the current CLI image stays"
+    );
     let image = Some("fake:clis-jq-tree".to_owned());
     let image_of = |name: &str| backend.images.lock().unwrap().get(name).cloned();
 
