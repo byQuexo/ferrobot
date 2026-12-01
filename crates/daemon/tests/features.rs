@@ -10394,6 +10394,83 @@ async fn the_desktop_is_opt_in_paused_for_the_operator_and_never_with_a_cli_acco
     let back = desktop(json!({"action": "screenshot"})).await.unwrap();
     assert_ne!(back.is_error, Some(true));
 
+    // A step that sends something out waits for the operator's card, with the screen.
+    let mcp = Arc::new(mcp);
+    let send = |public: &'static str| {
+        let mcp = mcp.clone();
+        tokio::spawn(async move {
+            let args = json!({"action": "click", "x": 20, "y": 30, "public": public});
+            mcp.call_tool(
+                rmcp::model::CallToolRequestParams::new("desktop")
+                    .with_arguments(args.as_object().cloned().unwrap()),
+            )
+            .await
+            .unwrap()
+        })
+    };
+    let posting = |n: usize| {
+        let (d, ada_id) = (&d, &ada_id);
+        async move {
+            for _ in 0..200 {
+                let cards: Vec<Value> = events(d, ada_id)
+                    .await
+                    .into_iter()
+                    .filter(|e| e["payload"]["approval"]["tool"] == "desktop")
+                    .collect();
+                if cards.len() > n {
+                    return cards[n].clone();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("no card before the post");
+        }
+    };
+    let clicks = || {
+        backend
+            .execs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, line)| line.contains("click"))
+            .count()
+    };
+    let before = clicks();
+    let posted = send("Posts the comment above to r/example");
+    let card = posting(0).await;
+    assert_eq!(card["payload"]["screen"], true, "{card}");
+    assert_eq!(
+        card["payload"]["approval"]["critical"], true,
+        "Auto mode never skips it"
+    );
+    let prompt = card["payload"]["card"]["questions"][0]["prompt"]
+        .as_str()
+        .unwrap();
+    assert!(
+        prompt.starts_with("Posts the comment above to r/example"),
+        "{prompt}"
+    );
+    assert_eq!(clicks(), before, "nothing clicked before the OK");
+    assert_eq!(
+        decide(&d, &ada_id, card["id"].as_i64().unwrap(), "approve")
+            .await
+            .0,
+        202
+    );
+    assert_ne!(posted.await.unwrap().is_error, Some(true));
+    assert_eq!(clicks(), before + 1);
+    let held = send("Sends the message to the seller");
+    let card = posting(1).await;
+    assert_eq!(
+        decide(&d, &ada_id, card["id"].as_i64().unwrap(), "decline")
+            .await
+            .0,
+        202
+    );
+    let held = held.await.unwrap();
+    assert_eq!(held.is_error, Some(true));
+    assert!(format!("{held:?}").contains("nothing went out"), "{held:?}");
+    assert_eq!(clicks(), before + 1, "declined: not clicked");
+
     // A step only the operator can do goes on a card with the screen; the answer comes back.
     let ask = |what: &str| {
         mcp.call_tool(

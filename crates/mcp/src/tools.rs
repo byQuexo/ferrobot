@@ -650,6 +650,11 @@ pub struct DesktopArgs {
     pub direction: Option<ScrollDirection>,
     /// `scroll`: wheel steps, 1-20 (default 3).
     pub amount: Option<u32>,
+    /// Required on the click, key or typing that posts, sends, publishes or pays (a post, a
+    /// comment, a message to someone, an order): what goes out and where, e.g. "Posts the
+    /// comment above to r/rust". Your operator approves it on a card that shows your screen;
+    /// the step runs only with their OK.
+    pub public: Option<String>,
 }
 
 const MAX_DESKTOP_TEXT: usize = 2000;
@@ -2094,7 +2099,8 @@ impl FerrobotTools {
         click, double_click, right_click, move, scroll, type text or press keys. Take another \
         screenshot to check what happened. If your operator is using the desktop, wait and try \
         again later. When a page needs a sign-in or anything only your operator may do, get it \
-        ready and call hand_over."
+        ready and call hand_over. The click or key that posts, sends, publishes or pays needs \
+        `public` (what goes out and where): your operator approves it first."
     )]
     async fn desktop(
         &self,
@@ -2102,11 +2108,16 @@ impl FerrobotTools {
         Parameters(args): Parameters<DesktopArgs>,
     ) -> Result<rmcp::model::CallToolResult, ErrorData> {
         let me = caller(&parts)?.0.id;
+        let public = args.public.clone().filter(|p| !p.trim().is_empty());
         let action = desktop_action(args).map_err(|e| ErrorData::invalid_params(e, None))?;
-        Ok(match self.state.notifier.desktop(me, action).await {
-            Ok(result) => result,
-            Err(e) => rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(e)]),
-        })
+        Ok(
+            match self.state.notifier.desktop(me, action, public).await {
+                Ok(result) => result,
+                Err(e) => {
+                    rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(e)])
+                }
+            },
+        )
     }
 
     #[tool(description = "Read the most recent messages addressed to you (newest last).")]

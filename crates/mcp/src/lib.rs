@@ -357,12 +357,14 @@ pub trait MailboxNotifier: Send + Sync + 'static {
     }
     /// Runs `action` on `agent`'s desktop; a screenshot comes back as an image. `Err` carries a
     /// message for the agent.
+    /// `public`: what the step sends out and where; it waits for the operator's card.
     fn desktop(
         &self,
         agent: AgentId,
         action: DesktopAction,
+        public: Option<String>,
     ) -> BoxFuture<Result<rmcp::model::CallToolResult, String>> {
-        let _ = (agent, action);
+        let _ = (agent, action, public);
         Box::pin(async { Err("there is no desktop here".to_owned()) })
     }
     /// Shows the operator a card with `agent`'s live screen, asking them to do `what` there

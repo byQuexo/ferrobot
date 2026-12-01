@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use ferrobot_core::question::{
-    Choice, QUESTION_CARD_VERSION, Question, QuestionCard, QuestionEvent, QuestionKind,
+    Approval, Choice, QUESTION_CARD_VERSION, Question, QuestionCard, QuestionEvent, QuestionKind,
 };
 use ferrobot_core::{AgentId, ToolGroup};
 use ferrobot_mcp::DesktopAction;
@@ -274,6 +274,77 @@ fn xdotool(action: &DesktopAction) -> Result<Vec<String>, String> {
 }
 
 const MAX_HAND_OVER: usize = 1000;
+const MAX_PUBLIC: usize = 500;
+
+/// A desktop step in a few words, for its card.
+fn step_text(action: &DesktopAction) -> String {
+    match action {
+        DesktopAction::Screenshot => "a screenshot".into(),
+        DesktopAction::Click { x, y, .. } => format!("a click at {x},{y}"),
+        DesktopAction::Move { x, y } => format!("moving the pointer to {x},{y}"),
+        DesktopAction::Type { text } => {
+            let shown: String = text.chars().take(200).collect();
+            format!("typing \"{shown}\"")
+        }
+        DesktopAction::Key { keys } => format!("pressing {}", keys.join(" ")),
+        DesktopAction::Scroll { x, y, .. } => format!("scrolling at {x},{y}"),
+    }
+}
+
+/// Waits for the operator's card before a step that sends something out (`public`); the card
+/// shows the screen. Always a card: Auto mode, Discord and a task's agent never answer it.
+async fn confirm_public(
+    state: &AppState,
+    agent: AgentId,
+    what: &str,
+    action: &DesktopAction,
+) -> Result<(), String> {
+    let what = what.trim();
+    if what.chars().count() > MAX_PUBLIC {
+        return Err(format!(
+            "say in at most {MAX_PUBLIC} characters what goes out and where"
+        ));
+    }
+    if matches!(
+        action,
+        DesktopAction::Screenshot | DesktopAction::Move { .. } | DesktopAction::Scroll { .. }
+    ) {
+        return Err("`public` belongs on the click, key or typing that sends it".into());
+    }
+    let name = state
+        .store
+        .get_agent(agent)
+        .await
+        .map_err(|e| e.to_string())?
+        .name;
+    let step = step_text(action);
+    let mut card = QuestionEvent::approval(
+        format!("{name} wants to post from its desktop"),
+        format!("{what}\nStep: {step}. Its screen shows what goes out."),
+        Approval::ToolCall {
+            agent,
+            tool: "desktop".into(),
+            detail: format!("{what} ({step})"),
+            reason: "sends something out from the desktop".into(),
+            critical: true,
+        },
+    )
+    .in_turn(state.hub.current_turn(agent));
+    card.screen = true;
+    let (qid, rx) = crate::agents::open_card(state, agent, &card)
+        .await
+        .map_err(|e| e.to_string())?;
+    match crate::agents::wait_card(state, agent, qid, rx).await {
+        Ok(Some(true)) => Ok(()),
+        Ok(Some(false)) => Err(
+            "declined: your operator did not want this sent; nothing went \
+            out"
+            .into(),
+        ),
+        Ok(None) => Err("your operator did not answer in time; nothing went out".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
 
 /// Shows the operator `agent`'s live screen on a card in its chat, asking them to do `what` there
 /// themselves (sign in, say); their answer reaches the agent as a message. `Err` is for the agent.
@@ -322,6 +393,7 @@ pub(crate) async fn act(
     state: &AppState,
     agent: AgentId,
     action: DesktopAction,
+    public: Option<&str>,
 ) -> Result<CallToolResult, String> {
     if state.desktop.controlled(agent) {
         return Err(
@@ -331,6 +403,9 @@ pub(crate) async fn act(
         );
     }
     let handle = start(state, agent).await.map_err(|e| e.to_string())?;
+    if let Some(what) = public {
+        confirm_public(state, agent, what, &action).await?;
+    }
     let failed = |e: ferrobot_sandbox::SandboxError| e.to_string();
     if action == DesktopAction::Screenshot {
         let shot = state
