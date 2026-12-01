@@ -53,8 +53,13 @@ function Live(props: { agent: string; control: boolean; small?: boolean }): JSX.
 }
 
 /** The desktop over the whole window, view only until the operator takes it over. */
-function FullScreen(props: { agent: string; name: string; onClose: () => void }): JSX.Element {
-  const [control, setControl] = useState(false);
+function FullScreen(props: {
+  agent: string;
+  name: string;
+  control?: boolean;
+  onClose: () => void;
+}): JSX.Element {
+  const [control, setControl] = useState(props.control ?? false);
   useEffect(() => {
     // While the operator types into the desktop, Escape belongs to it.
     if (control) return;
@@ -87,7 +92,7 @@ function FullScreen(props: { agent: string; name: string; onClose: () => void })
       </span>
       {control && (
         <p class="screen-note">
-          Don't type passwords or keys here: {props.name}'s other tools can still see this screen.
+          Sign in here only to accounts {props.name} may use: its tools can see this screen.
         </p>
       )}
       <div class={`screen-pill${control ? " on" : ""}`}>
@@ -120,6 +125,46 @@ function FullScreen(props: { agent: string; name: string; onClose: () => void })
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The screen on a card where the agent asks the operator to do something there: live, and
+ * opened full to use it. */
+export function HandOverScreen(props: { agent: string; name: string }): JSX.Element {
+  const [open, setOpen] = useState<"view" | "use" | null>(null);
+  return (
+    <div class="qcard-screen">
+      <button
+        type="button"
+        class="screen-thumb wide"
+        aria-label={`Open ${props.name}'s screen`}
+        title="Open the screen"
+        onClick={() => {
+          setOpen("view");
+        }}
+      >
+        {!open && <Live agent={props.agent} control={false} small />}
+      </button>
+      <Button
+        small
+        variant="primary"
+        onClick={() => {
+          setOpen("use");
+        }}
+      >
+        <MousePointer2 size={16} /> Use it myself
+      </Button>
+      {open && (
+        <FullScreen
+          agent={props.agent}
+          name={props.name}
+          control={open === "use"}
+          onClose={() => {
+            setOpen(null);
+          }}
+        />
+      )}
     </div>
   );
 }

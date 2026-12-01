@@ -91,6 +91,13 @@ stops.
 - Agents use it with the **Desktop** tool group, which you switch on per agent
   (see [[Tools and Permissions|Tools-and-Permissions]]): screenshots, clicks,
   typing, keys and scrolling, run by the daemon in the agent's computer.
+- **When it needs you there.** For a step only you should do, such as signing
+  in to a website, an agent with the Desktop tool asks with `hand_over`: a card
+  in its chat says what to do and shows its live screen. **Use it myself**
+  opens it ready to use; answer **Done** or **Not now** when you are finished,
+  and the agent hears back. Sign in there only to accounts that agent may use:
+  its tools can see the screen, and the session stays in its computer. These
+  cards are never answered from Discord.
 - The view travels through the daemon; nothing in the computer listens on a
   port.
 - An agent with a CLI account cannot have the Desktop tool, and the other way

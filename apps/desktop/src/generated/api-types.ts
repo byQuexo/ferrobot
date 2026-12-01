@@ -3248,6 +3248,11 @@ export interface components {
             approval?: components["schemas"]["Approval"] | null;
             /** @description The turn that raised the card (its trace shows the wait); `null` outside a turn. */
             turn_id?: string | null;
+            /**
+             * @description The card asks the operator to do something on the agent's desktop (`hand_over`): the app
+             *     shows its live screen, which they can use. Never answered from Discord.
+             */
+            screen?: boolean;
         };
         /**
          * @description How a question is answered.

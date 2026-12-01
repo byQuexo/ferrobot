@@ -589,6 +589,15 @@ impl ferrobot_mcp::MailboxNotifier for AppState {
         Box::pin(async move { crate::desktop::act(&state, agent, action).await })
     }
 
+    fn hand_over(
+        &self,
+        agent: AgentId,
+        what: String,
+    ) -> ferrobot_mcp::BoxFuture<Result<i64, String>> {
+        let state = self.clone();
+        Box::pin(async move { crate::desktop::hand_over(&state, agent, &what).await })
+    }
+
     fn has_voice(&self) -> ferrobot_mcp::BoxFuture<bool> {
         let state = self.clone();
         Box::pin(async move { crate::api::voice::is_ready(&state).await })

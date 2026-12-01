@@ -203,7 +203,9 @@ Principles:
   packages ride on the CLIs image (`clis.rs`, `desktop` flag), started on demand; the operator's
   view is `/v1/agents/{id}/screen` (x11vnc in inetd mode behind socat over a streaming exec, no
   port; `?control=true` takes it over and pauses the agent's `desktop` tool); agents act through
-  the opt-in Desktop group (xdotool, scrot). UI: `apps/desktop/src/components/Desktop.tsx` (noVNC).
+  the opt-in Desktop group (xdotool, scrot), and `hand_over` puts a card with the live screen in
+  the agent's chat for a step only the operator does (a sign-in; `screen` on the card, app only).
+  UI: `apps/desktop/src/components/Desktop.tsx` (noVNC).
 - `crates/daemon/src/tasks.rs` — tracked tasks: automatic report and reminder;
   `crates/store/src/tasks.rs` — task state from `task` events and the mailbox.
 - `crates/mcp/src/tools.rs` — MCP tools; `crates/mcp/src/lib.rs` — `MailboxNotifier`.

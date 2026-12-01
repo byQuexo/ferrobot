@@ -707,6 +707,10 @@
         "card": {
           "$ref": "#/$defs/QuestionCard"
         },
+        "screen": {
+          "description": "The card asks the operator to do something on the agent's desktop (`hand_over`): the app\nshows its live screen, which they can use. Never answered from Discord.",
+          "type": "boolean"
+        },
         "turn_id": {
           "description": "The turn that raised the card (its trace shows the wait); `null` outside a turn.",
           "type": [

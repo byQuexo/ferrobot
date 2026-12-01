@@ -1881,3 +1881,17 @@ A review of the release before it shipped changed these decisions:
   (`keep_data`). Not the build cache: it is shared with other projects on the engine.
 - Snapshot and archive images are referenced by tag, so an untagged image is never one the
   database points at.
+
+## Handing the screen to the operator (2026-12-01)
+
+- Tim wants an agent that hits a sign-in on its desktop to ask him to do it there. `hand_over`
+  (Desktop group) posts a card with a `screen` flag in the agent's own chat: the app shows the
+  live view and **Use it myself** (control mode); **Done** / **Not now** reach the agent as an
+  ordinary card answer. It does not wait like an approval: a sign-in can take longer than a tool
+  call may block, and an answer as a message is how `ask_user` works already.
+- The desktop's note while in control said never to type passwords there; signing in there is
+  now the point, so it says to sign in only to accounts that agent may use, since its tools see
+  the screen and the session stays in its computer. The Desktop group stays opt-in and never
+  meets a CLI account.
+- Discord never answers these cards: the screen is only in the app.
+- Wording is ferrobot's own; the reference screenshot was for the idea only.

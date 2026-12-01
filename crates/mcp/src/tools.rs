@@ -788,6 +788,13 @@ pub struct Memories {
     pub memories: Vec<MemoryItem>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct HandOverArgs {
+    /// What your operator should do on your screen and why, in their language, e.g. "Sign in to
+    /// example.com so I can read your orders, then tell me you're done." 1-1000 characters.
+    pub what: String,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AskUserResult {
     /// Id of the card in your chat, or of the message to your creator.
@@ -1251,6 +1258,7 @@ impl FerrobotTools {
             card,
             approval: None,
             turn_id: self.state.notifier.current_turn(me),
+            screen: false,
         })
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         let event = self
@@ -2044,11 +2052,40 @@ impl FerrobotTools {
     }
 
     #[tool(
+        description = "Ask your operator to do something on your desktop themselves, such as \
+        signing in to a website, a check only a person may pass, or confirming a payment. They \
+        see your live screen on a card in your chat and can use it; their answer (done, or not \
+        now) comes back as a message. Get the page ready first, then finish your turn and leave \
+        the desktop alone until they answer. Never ask for passwords or codes in chat: they type \
+        them on the screen."
+    )]
+    async fn hand_over(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(args): Parameters<HandOverArgs>,
+    ) -> ToolResult<AskUserResult> {
+        let me = caller(&parts)?.0.id;
+        let question_id = self
+            .state
+            .notifier
+            .hand_over(me, args.what)
+            .await
+            .map_err(invalid)?;
+        Ok(Json(AskUserResult {
+            question_id,
+            note: "Shown to your operator with your screen. Their answer arrives later as a \
+                   message; finish your turn now."
+                .into(),
+        }))
+    }
+
+    #[tool(
         description = "Use your desktop: a screen with a browser, a terminal and a file manager \
         in your computer. Take a screenshot first and act at the pixel positions you see in it: \
         click, double_click, right_click, move, scroll, type text or press keys. Take another \
         screenshot to check what happened. If your operator is using the desktop, wait and try \
-        again later."
+        again later. When a page needs a sign-in or anything only your operator may do, get it \
+        ready and call hand_over."
     )]
     async fn desktop(
         &self,
@@ -2216,7 +2253,7 @@ pub(crate) fn group_of(tool: &str) -> Option<ToolGroup> {
         "create_routine" | "list_routines" | "update_routine" | "delete_routine" => {
             ToolGroup::Routines
         }
-        "desktop" => ToolGroup::Desktop,
+        "desktop" | "hand_over" => ToolGroup::Desktop,
         _ => return None,
     })
 }

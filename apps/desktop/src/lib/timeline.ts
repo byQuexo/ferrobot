@@ -55,6 +55,8 @@ export type TimelineItem =
       id: number;
       card: QuestionCard;
       answered: QuestionAnswered | null;
+      /** The agent asks the operator to act on its desktop: the card shows its screen. */
+      screen: boolean;
     }
   | {
       type: "file";
@@ -348,6 +350,7 @@ export function buildTimeline(
             id: e.id,
             card,
             answered: answers.get(e.id) ?? null,
+            screen: p["screen"] === true,
           });
         break;
       }

@@ -363,6 +363,12 @@ pub trait MailboxNotifier: Send + Sync + 'static {
         let _ = (agent, action);
         Box::pin(async { Err("there is no desktop here".to_owned()) })
     }
+    /// Shows the operator a card with `agent`'s live screen, asking them to do `what` there
+    /// themselves; the card's id. Their answer reaches the agent as a message.
+    fn hand_over(&self, agent: AgentId, what: String) -> BoxFuture<Result<i64, String>> {
+        let _ = (agent, what);
+        Box::pin(async { Err("there is no desktop here".to_owned()) })
+    }
     /// Whether voice is on and has a key; only then is `call_agents` listed.
     fn has_voice(&self) -> BoxFuture<bool> {
         Box::pin(async { false })

@@ -10237,6 +10237,42 @@ async fn the_desktop_is_opt_in_paused_for_the_operator_and_never_with_a_cli_acco
     let back = desktop(json!({"action": "screenshot"})).await.unwrap();
     assert_ne!(back.is_error, Some(true));
 
+    // A step only the operator can do goes on a card with the screen; the answer comes back.
+    let ask = |what: &str| {
+        mcp.call_tool(
+            rmcp::model::CallToolRequestParams::new("hand_over")
+                .with_arguments(json!({ "what": what }).as_object().cloned().unwrap()),
+        )
+    };
+    assert!(ask("  ").await.is_err(), "says what to do");
+    let asked = ask("Sign in to example.com, then hand the screen back.")
+        .await
+        .unwrap();
+    let qid = asked.structured_content.unwrap()["question_id"]
+        .as_i64()
+        .unwrap();
+    let card = events(&d, &ada_id)
+        .await
+        .into_iter()
+        .find(|e| e["id"] == qid)
+        .unwrap();
+    assert_eq!(card["payload"]["screen"], true, "{card}");
+    assert_eq!(
+        card["payload"]["card"]["body"],
+        "Sign in to example.com, then hand the screen back."
+    );
+    let path = format!("/v1/agents/{ada_id}/questions/{qid}/answer");
+    let done = json!({"answers": [{"question_id": "q1", "values": ["done"]}]});
+    assert_eq!(http(&d.ui, "POST", &path, Some(done)).await.0, 202);
+    let told = mail(&d, &ada_id).await;
+    assert!(
+        told.iter().any(|m| m["body"]
+            .as_str()
+            .unwrap()
+            .contains("Finished on the screen? Done")),
+        "{told:?}"
+    );
+
     // Never both a CLI account and the desktop, whichever comes first.
     let lend = |agent: &str| {
         let body = json!({

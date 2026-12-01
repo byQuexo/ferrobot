@@ -8,6 +8,7 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- **Agents hand you the screen.** An agent with the Desktop tool that reaches a step only you should do, such as signing in to a website, asks with the new `hand_over` tool: a card in its chat says what to do and shows its live screen, with **Use it myself** to take it over, and **Done** or **Not now** to answer; the agent gets the answer as a message. These cards stay in the app (`screen` on the card), never Discord. The note while you use a desktop now says to sign in only to accounts that agent may use, instead of never typing a password there.
 - **Old runner images are cleaned up.** Every update left the previous runner image behind (about 2 GB each), and replaced CLI images stayed too. Ten minutes after it starts, and then daily, the daemon removes older versions of its runner image, its own CLI images other than the current one, and untagged runner images. Images a container still uses stay until their agent wakes on the new one. Containers, agents' disks, snapshots, archives, the build cache and other images are never touched. Runner images now carry the `org.opencontainers.image.source` label in local builds too, which marks the untagged ones that may go.
 
 ## [0.1.14] - 2026-11-29

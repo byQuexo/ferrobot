@@ -83,7 +83,8 @@ which adds the real key.
   agent should use a server you run, and agents know which it is.
 - **A desktop.** Set it up once and every computer gets a screen with a dock,
   Chromium, a terminal and a file manager. Watch it live in the Computer tab,
-  take it over yourself, or give an agent the Desktop tools to use it.
+  take it over yourself, or give an agent the Desktop tools to use it. When a
+  page needs your sign-in, the agent asks on a card that shows its screen.
 - **Files and a console.** Browse an agent's computer as a tree, download its
   files (a `.zip` too) and run commands in it from the Computer tab, without
   asking the agent.

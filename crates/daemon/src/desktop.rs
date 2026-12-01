@@ -8,6 +8,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
+use ferrobot_core::question::{
+    Choice, QUESTION_CARD_VERSION, Question, QuestionCard, QuestionEvent, QuestionKind,
+};
 use ferrobot_core::{AgentId, ToolGroup};
 use ferrobot_mcp::DesktopAction;
 use ferrobot_sandbox::{ExecRequest, SandboxHandle, SandboxPath};
@@ -268,6 +271,50 @@ fn xdotool(action: &DesktopAction) -> Result<Vec<String>, String> {
     };
     args.insert(0, "/usr/bin/xdotool".into());
     Ok(args)
+}
+
+const MAX_HAND_OVER: usize = 1000;
+
+/// Shows the operator `agent`'s live screen on a card in its chat, asking them to do `what` there
+/// themselves (sign in, say); their answer reaches the agent as a message. `Err` is for the agent.
+pub(crate) async fn hand_over(state: &AppState, agent: AgentId, what: &str) -> Result<i64, String> {
+    let what = what.trim();
+    if what.is_empty() || what.len() > MAX_HAND_OVER {
+        return Err(format!(
+            "say what your operator should do in 1-{MAX_HAND_OVER} characters"
+        ));
+    }
+    start(state, agent).await.map_err(|e| e.to_string())?;
+    let name = state
+        .store
+        .get_agent(agent)
+        .await
+        .map_err(|e| e.to_string())?
+        .name;
+    let choice = |label: &str, value: &str| Choice {
+        label: label.into(),
+        value: value.into(),
+    };
+    let card = QuestionEvent {
+        version: QUESTION_CARD_VERSION,
+        card: QuestionCard {
+            title: Some(format!("{name} needs you on its screen")),
+            body: Some(what.to_owned()),
+            questions: vec![Question {
+                id: "q1".into(),
+                prompt: "Finished on the screen?".into(),
+                kind: QuestionKind::Single,
+                choices: vec![choice("Done", "done"), choice("Not now", "not_now")],
+                allow_custom: false,
+            }],
+        },
+        approval: None,
+        turn_id: state.hub.current_turn(agent),
+        screen: true,
+    };
+    crate::agents::post_card(state, agent, &card)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Runs an agent's desktop step. `Err` carries a message for the agent.
