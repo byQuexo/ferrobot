@@ -8381,6 +8381,13 @@
               "auth": {
                 "$ref": "#/components/schemas/ConnectorAuth"
               },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "For `oauth`: the scopes asked for at sign-in; empty: everything the server offers."
+              },
               "requester": {
                 "$ref": "#/components/schemas/AgentId",
                 "description": "The agent that asked: it gets the connector and a message with the outcome."

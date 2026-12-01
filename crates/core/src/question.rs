@@ -118,6 +118,9 @@ pub enum Approval {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token_env: Option<String>,
         auth: ConnectorAuth,
+        /// For `oauth`: the scopes asked for at sign-in; empty: everything the server offers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scopes: Vec<String>,
         /// The agent that asked: it gets the connector and a message with the outcome.
         requester: AgentId,
     },
@@ -624,6 +627,7 @@ mod tests {
                 command: None,
                 token_env: None,
                 auth: ConnectorAuth::Token,
+                scopes: Vec::new(),
                 requester: AgentId::new(),
             },
         );

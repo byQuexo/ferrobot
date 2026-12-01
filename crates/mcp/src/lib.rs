@@ -56,6 +56,8 @@ pub struct ConnectorRequest {
     pub command: Option<Vec<String>>,
     pub token_env: Option<String>,
     pub auth: ferrobot_core::ConnectorAuth,
+    /// For `oauth`: the scopes to ask for at sign-in; empty: everything the server offers.
+    pub scopes: Vec<String>,
     /// Why the agent wants it, shown on the card.
     pub reason: String,
 }

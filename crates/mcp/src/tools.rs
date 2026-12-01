@@ -419,6 +419,11 @@ pub struct AddConnectorArgs {
     /// `token`: the operator puts a token in Settings → Vault after adding it. `oauth`: they sign
     /// in under Settings. `none`: no sign-in.
     pub auth: ConnectorAuth,
+    /// For `oauth`: the scopes to ask for at sign-in, only the access you need (for read-only
+    /// work, only the read scopes), from the server's documentation. Ask your operator first
+    /// what access they want to give. Omitted: everything the server offers.
+    #[serde(default)]
+    pub scopes: Vec<String>,
     /// One line on what you need it for, shown on the card.
     #[serde(default)]
     pub reason: String,
@@ -1636,7 +1641,8 @@ impl FerrobotTools {
         server (`url`) or a local one started on their computer (`command`, e.g. an `npx` \
         server). They see a card with its name and URL or exact command; a local server always \
         needs their approval. For `token` they put the token in Settings themselves: you never \
-        see it, so never ask for keys, passwords or tokens in chat or with ask_user. Does not \
+        see it, so never ask for keys, passwords or tokens in chat or with ask_user. For `oauth`, \
+        ask them what access to give and name only those `scopes`. Does not \
         wait: a message tells you when it was added or declined; its tools (`<name>__<tool>`) \
         work from your next turn after that, or once the token is in. Finish your turn after \
         asking."
@@ -1653,6 +1659,7 @@ impl FerrobotTools {
             command: args.command,
             token_env: args.token_env.map(|e| e.trim().to_owned()),
             auth: args.auth,
+            scopes: args.scopes,
             reason: args.reason.trim().to_owned(),
         };
         let question_id = self

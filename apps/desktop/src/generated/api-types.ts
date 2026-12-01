@@ -2099,6 +2099,8 @@ export interface components {
             command?: string[] | null;
             token_env?: string | null;
             auth: components["schemas"]["ConnectorAuth"];
+            /** @description For `oauth`: the scopes asked for at sign-in; empty: everything the server offers. */
+            scopes?: string[];
             /** @description The agent that asked: it gets the connector and a message with the outcome. */
             requester: components["schemas"]["AgentId"];
             /** @enum {string} */

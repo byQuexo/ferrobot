@@ -3987,6 +3987,12 @@ async fn connectors_sign_in_with_oauth() {
     assert_eq!(r.structured_content.unwrap()["agents"][0]["name"], "up");
     assert!(seen.lock().unwrap().iter().any(|h| h == "Bearer at-1"));
 
+    // Other scopes need a new sign-in: the old one carries the scopes it asked for.
+    let path = format!("/v1/connectors/{id}");
+    let (status, conn) = http(&d.ui, "PATCH", &path, Some(json!({"scopes": ["read"]}))).await;
+    assert_eq!((status, &conn["signed_in"]), (200, &json!(false)), "{conn}");
+    assert_eq!(conn["scopes"], json!(["read"]));
+
     // Signing out drops the tokens and the tools.
     let (status, _) = http(&d.ui, "DELETE", &format!("/v1/connectors/{id}/oauth"), None).await;
     assert_eq!(status, 204);
@@ -6985,6 +6991,53 @@ async fn usage_totals_add_up_in_every_grouping() {
 }
 
 #[tokio::test]
+async fn an_agents_connector_asks_only_for_the_scopes_on_its_card() {
+    let backend = Arc::new(StatefulBackend::default());
+    let d = start(backend.clone(), None, "127.0.0.1:0").await;
+    let ann = create_id(&d, json!({"name": "ann"})).await;
+    let as_ann = mcp_as(&d, backend.token("ann")).await;
+    let args = json!({"name": "stats", "url": "https://mcp.example.com/mcp", "auth": "oauth",
+        "scopes": ["dashboard:read", "query:read"], "reason": "Read the weekly numbers"});
+    let qid = call(&as_ann, "add_connector", args).await["question_id"]
+        .as_i64()
+        .unwrap();
+    let card = events(&d, &ann)
+        .await
+        .into_iter()
+        .find(|e| e["id"] == qid)
+        .unwrap();
+    let prompt = card["payload"]["card"]["questions"][0]["prompt"]
+        .as_str()
+        .unwrap();
+    assert!(
+        prompt.contains("Access: dashboard:read query:read"),
+        "{prompt}"
+    );
+    assert_eq!(decide(&d, &ann, qid, "approve").await.0, 202);
+    let (_, all) = http(&d.ui, "GET", "/v1/connectors", None).await;
+    assert_eq!(all[0]["scopes"], json!(["dashboard:read", "query:read"]));
+    assert_eq!(all[0]["client_id"], Value::Null, "no own app needed");
+
+    // Without scopes the card says the agent gets everything the server offers.
+    let args = json!({"name": "all", "url": "https://mcp.example.com/mcp", "auth": "oauth"});
+    let qid = call(&as_ann, "add_connector", args).await["question_id"]
+        .as_i64()
+        .unwrap();
+    let card = events(&d, &ann)
+        .await
+        .into_iter()
+        .find(|e| e["id"] == qid)
+        .unwrap();
+    let prompt = card["payload"]["card"]["questions"][0]["prompt"]
+        .as_str()
+        .unwrap();
+    assert!(
+        prompt.contains("Access: everything the server offers"),
+        "{prompt}"
+    );
+}
+
+#[tokio::test]
 async fn agents_get_connectors_through_a_card_whose_token_they_never_see() {
     use rmcp::model::CallToolRequestParams;
     const TOKEN: &str = "tok-zebra-4471";
@@ -7320,7 +7373,9 @@ async fn cards_go_to_the_nearest_agent_the_operator_talks_to_and_old_ones_close(
         async move {
             match d.state.request_routine(agent, request).await.unwrap() {
                 RoutineRequestOutcome::Pending { question_id } => question_id,
-                other => panic!("expected a card, got {other:?}"),
+                other @ RoutineRequestOutcome::Created { .. } => {
+                    panic!("expected a card, got {other:?}")
+                }
             }
         }
     };

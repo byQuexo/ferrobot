@@ -101,6 +101,13 @@
               "$ref": "#/$defs/AgentId",
               "description": "The agent that asked: it gets the connector and a message with the outcome."
             },
+            "scopes": {
+              "description": "For `oauth`: the scopes asked for at sign-in; empty: everything the server offers.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "token_env": {
               "type": [
                 "string",
