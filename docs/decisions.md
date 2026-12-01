@@ -1865,3 +1865,19 @@ A review of the release before it shipped changed these decisions:
   Not fixable from ferrobot; the group note spells out the call, and `react` answers a line's
   number passed as `message_id` with "use line_id". Agents find old lines' numbers with
   `read_group` (Team group), since lines they read before the update came without numbers.
+
+## Cleaning up runner images (2026-12-01)
+
+- Tim's engine held five older runner versions (each about 2 GB, partly shared layers) and
+  replaced CLI images; nothing removed them. The daemon now does, 10 minutes after start and
+  daily, through `SandboxBackend::collect_garbage` (a no-op on other backends).
+- Only images it can prove are ferrobot's and unused: version tags of the configured runner
+  image's repository other than the current one (none for a development tag such as `dev`), this
+  daemon's own `clis-<owner>-` images other than the stored current one (skipped while one builds,
+  and when the CLI settings cannot be read), and untagged images with the runner's source label.
+  Removal is never forced, so an image a container still uses stays until its agent is recreated.
+- Not containers or volumes: other daemons (development, tests) share the engine and containers
+  carry no daemon label, and a home volume of a deleted agent may be kept on purpose
+  (`keep_data`). Not the build cache: it is shared with other projects on the engine.
+- Snapshot and archive images are referenced by tag, so an untagged image is never one the
+  database points at.

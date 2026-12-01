@@ -39,6 +39,13 @@ returns "not implemented", and `--backend` does not offer it.
 - Crashed containers are restarted by the supervisor.
 - Snapshots (root filesystem image plus a home archive) can be taken,
   restored and deleted.
+- **Old images are cleaned up.** Ten minutes after it starts, and then once a
+  day, the daemon removes runner images nothing needs any more: older
+  versions of the runner image left by updates (about 2 GB each), its own CLI
+  images other than the current one, and untagged runner images. An image a
+  container still uses stays until that agent wakes on the new one; the next
+  pass removes it. It never removes containers, agents' disks, snapshots,
+  archives, Docker's build cache or other programs' images.
 
 ## Local
 

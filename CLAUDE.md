@@ -162,6 +162,9 @@ Principles:
   archives, `--storage-url` (default: the data dir; `s3://` for S3/R2).
 - `crates/daemon/src/update.rs` — `/v1/update` status; `update/source.rs` — a
   debug build pulls `main`, rebuilds and re-execs itself (debug builds only).
+- `crates/daemon/src/cleanup.rs` — daily removal of runner images nothing uses (`collect_garbage` on
+  the backend: older version tags of the runner image, this daemon's replaced CLI images, untagged
+  images with the runner's source label); never containers, volumes, snapshots or archives.
 - `crates/daemon/src/lifecycle.rs`, `supervisor.rs`, `scheduler.rs`, `runner_ws.rs`; `lifecycle.rs`
   also writes the default skills (`crates/daemon/src/skills/`, find-skills, pinned) into each
   computer's `~/.agents/skills`.

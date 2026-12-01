@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Old runner images are cleaned up.** Every update left the previous runner image behind (about 2 GB each), and replaced CLI images stayed too. Ten minutes after it starts, and then daily, the daemon removes older versions of its runner image, its own CLI images other than the current one, and untagged runner images. Images a container still uses stay until their agent wakes on the new one. Containers, agents' disks, snapshots, archives, the build cache and other images are never touched. Runner images now carry the `org.opencontainers.image.source` label in local builds too, which marks the untagged ones that may go.
+
 ## [0.1.14] - 2026-11-29
 
 ### Added
