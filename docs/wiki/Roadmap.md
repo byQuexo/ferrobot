@@ -173,6 +173,7 @@ tested against fakes on a machine without KVM.
 | v0.1.12 | done | Tasks that ask, plan and go step by step, a task agent that rates its teammates' risky steps, what fills an agent's context, slash commands and skills from skills.sh. |
 | v0.1.13 | done | Agents kept off this computer and its local network by default (a setting they know about), downloads from the Files tree and zips from agents, one keychain prompt per update on macOS, a daemon left over by an update replaced, a tidier context popover. |
 | v0.1.14 | done | Connector confirmations on a card, a thinking level per agent, agents managing their routines and suggesting command changes, files sent between agents, agents seeing images and each other's tools, reactions in group chats. |
+| v0.1.15 | done | Agents hand you their screen for a sign-in, connectors ask for the scopes an agent names, cards show where you talk and old ones close, PostHog in the catalog, old runner images cleaned up, and a shorter README. |
 
 Ideas beyond this list are on [[Ideas]].
 

@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-01
+
 ### Added
 
 - **Agents name the access a connector needs.** `add_connector` takes the OAuth `scopes` to ask for, after the agent asked you what access to give; the card shows them as **Access** (or "everything the server offers" without any), and the sign-in asks for exactly those. Before, the sign-in always asked for every scope the server lists, so a provider's consent page offered no read-only choice. Settings → Connectors shows a connector's scopes; the gear button (**Sign-in and scopes**) changes them without an own OAuth app, and doing so signs the connector out so the next sign-in asks for them.
